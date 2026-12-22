@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#070d20">
+<title>Vega — Horizon</title>
+<style>
+  :root { color-scheme: dark; font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; color: #f0f5ff; background: #070d20; }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; }
+  button, input { font: inherit; }
+  button { cursor: pointer; color: inherit; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #a3edff; outline-offset: 3px; }
+  [hidden] { display: none !important; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .desktop { width: min(100%, 1100px); min-height: min(720px, 100svh); margin: auto; position: relative; isolation: isolate; overflow: clip; display: grid; grid-template-rows: auto 1fr auto; background: #070d20; }
+  .wallpaper { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; }
+  .desktop::before { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1; background: radial-gradient(ellipse at 50% 48%, transparent 20%, #05081591 100%); }
+  .masthead { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 28px 36px; }
+  .edition, .prototype { display: flex; align-items: center; gap: 10px; }
+  .edition { font-size: 15px; font-weight: 650; letter-spacing: .16em; }
+  .edition svg { width: 21px; height: 21px; color: #a7eaff; }
+  .prototype { color: #b7c8e4; }
+  .prototype::before { content: ""; width: 15px; height: 1px; background: #7898bc; }
+  .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: .75rem; letter-spacing: .12em; text-transform: uppercase; }
+  main { display: grid; align-content: center; justify-items: center; padding: clamp(24px, 5vw, 56px) 20px; }
+  .assembly { width: min(100%, 796px); display: grid; justify-items: center; }
+  .dock { width: 100%; isolation: isolate; overflow: hidden; position: relative; border: 1px solid #758eb654; border-radius: 25px; padding: 19px 22px 16px; background: linear-gradient(153deg, #162440e8, #090e20f2 47%, #141228ed); box-shadow: 0 34px 84px #000b, 0 0 60px #6b71ff15, inset 0 1px #e4efff15; backdrop-filter: blur(22px); }
+  .dock::before { content: ""; position: absolute; top: 0; left: 8%; right: 8%; height: 1px; background: linear-gradient(90deg, transparent, #84e2ff91 28%, #ba9dff75 74%, transparent); }
+  .dock-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; position: relative; z-index: 1; }
+  h1 { margin: 0; font-size: .875rem; font-weight: 650; letter-spacing: .13em; text-transform: uppercase; }
+  .identity { display: flex; align-items: center; gap: 10px; }
+  .identity svg { width: 21px; height: 21px; color: #b3ebff; flex: none; }
+  .slash { color: #8394b2; }
+  .direction { color: #b1c2df; font-size: .68rem; }
+  .exit { min-height: 36px; padding: 5px 8px 5px 13px; display: inline-flex; gap: 8px; align-items: center; border: 1px solid #65799e63; border-radius: 9px; background: #0c1425; color: #c5d5ef; font-size: .75rem; }
+  kbd { border: 1px solid #7386a067; background: #a1b7df12; padding: 3px 5px; border-radius: 5px; font: .7rem Consolas, monospace; }
+  .wave-field { position: relative; margin: -5px -5px 0; height: clamp(125px, 18vw, 170px); }
+  .wave-field::before { content: ""; position: absolute; inset: 8% 0; background: radial-gradient(ellipse at 30% 53%, #159cda28, transparent 53%), radial-gradient(ellipse at 73% 52%, #8a42ef36, transparent 51%); }
+  .wave-field svg { position: absolute; width: 100%; height: 100%; }
+  .strand { fill: none; stroke: url(#spectrum); }
+  .state-line { position: relative; margin: -3px 0 15px; display: flex; justify-content: center; align-items: center; gap: 9px; min-height: 20px; color: #d3e2fb; text-align: center; }
+  .state-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: #8beaff; box-shadow: 0 0 12px #64dfff; }
+  .dock:is([data-state="thinking"], [data-state="speaking"]) .state-dot { background: #d3aaff; box-shadow: 0 0 12px #c28bff; }
+  .controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+  .write { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border: 1px solid #6f85b173; border-radius: 12px; background: #080e1dcf; padding: 4px; }
+  .write input { width: 100%; border: 0; padding: 10px 12px; border-radius: 6px; color: #f0f5ff; min-height: 44px; background: transparent; }
+  input::placeholder { color: #aebede; opacity: 1; }
+  .send { display: grid; place-items: center; min-width: 44px; min-height: 44px; border: 1px solid transparent; border-radius: 8px; background: #18243a; color: #d5e5ff; }
+  .send svg, .mic svg, .replay svg { width: 17px; height: 17px; }
+  .mic, .invoke { display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 0 15px; min-height: 46px; border: 1px solid #c8efff; border-radius: 12px; background: linear-gradient(127deg, #97f2ff, #bcc9ff 72%, #d4b8ff); color: #11182f; font-size: .875rem; font-weight: 700; box-shadow: 0 0 24px #8cdcff31, inset 0 1px #fff9; }
+  .mic:hover:not([aria-disabled="true"]), .invoke:hover { background: #dcf4ff; }
+  .mic[aria-disabled="true"] { background: #263552; border-color: #6a83af; color: #cfddf6; box-shadow: none; cursor: default; }
+  .send:hover, .exit:hover, .replay:hover:not([aria-disabled="true"]) { background: #263750; }
+  .meta { display: flex; justify-content: space-between; flex-wrap: wrap; column-gap: 16px; row-gap: 5px; margin: 12px 0 0; color: #bac9e5; font-size: .75rem; }
+  .answer { margin-top: 16px; padding: 16px; border-radius: 13px; border: 1px solid #7d8fba57; background: #070d1cc9; }
+  .answer-top { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }
+  h2 { margin: 0; font-size: 1rem; }
+  .answer p { margin: 9px 0 0; color: #dae4f6; line-height: 1.55; }
+  .answer .source { color: #b9c9e8; font-size: .8rem; }
+  .source strong { color: #b5ebff; font-variant-numeric: tabular-nums; }
+  .replay { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 10px; border-radius: 8px; border: 1px solid #7186ae80; background: #121d31; color: #d8e6ff; font-size: .8rem; }
+  .replay[aria-disabled="true"] { color: #aebed9; cursor: default; }
+  .sleep { padding: 20px; display: grid; justify-items: center; text-align: center; gap: 12px; }
+  .sleep p { margin: 0; color: #d0def5; }
+  .desktop-base { position: relative; min-height: 52px; border-top: 1px solid #849ac92d; background: #080d1bcb; display: grid; place-items: center; }
+  .taskbar { display: flex; align-items: center; gap: 20px; color: #bacaf0; }
+  .taskbar svg { width: 17px; height: 17px; }
+  .taskbar svg:first-child { color: #90d9ff; }
+  .taskbar svg:last-child { color: #cbbaff; }
+  @media (max-width: 480px) {
+    .masthead { padding: 20px 16px; }
+    .prototype { font-size: .65rem; }
+    main { padding-inline: 12px; }
+    .dock { padding: 12px; border-radius: 18px; }
+    .controls { grid-template-columns: 1fr; }
+    .mic { grid-row: 2; }
+    .exit { padding-left: 7px; }
+  }
+</style>
+</head>
+<body>
+<div class="desktop">
+  <svg class="wallpaper" viewBox="0 0 1100 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#0c1832"/><stop offset=".52" stop-color="#0b142d"/><stop offset="1" stop-color="#150e31"/></linearGradient>
+      <radialGradient id="halo"><stop stop-color="#254794" stop-opacity=".67"/><stop offset="1" stop-color="#172b5e" stop-opacity="0"/></radialGradient>
+      <linearGradient id="fold" x1=".04" x2=".82" y1=".85" y2=".05"><stop stop-color="#0a142d"/><stop offset=".35" stop-color="#162958"/><stop offset=".68" stop-color="#2e3877"/><stop offset="1" stop-color="#161533"/></linearGradient>
+      <linearGradient id="edge" x2="1" y1="1" y2="0"><stop stop-color="#385593" stop-opacity="0"/><stop offset=".49" stop-color="#617cda" stop-opacity=".65"/><stop offset="1" stop-color="#7565c8" stop-opacity=".12"/></linearGradient>
+      <pattern id="grain" width="13" height="13" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".53" fill="#b2caff" opacity=".17"/></pattern>
+    </defs>
+    <path d="M0 0H1100V720H0Z" fill="url(#sky)"/>
+    <ellipse cx="595" cy="341" rx="653" ry="384" fill="url(#halo)"/>
+    <path d="M-85 465C170 467 224 279 442 185S879 220 1178-16L1178 720H-85Z" fill="url(#fold)" opacity=".68"/>
+    <path d="M-110 618C93 568 223 452 395 380S902 360 1184 101L1184 720H-110Z" fill="url(#fold)" stroke="url(#edge)"/>
+    <path d="M-60 677C203 651 350 525 542 472S989 440 1182 268L1182 720H-60Z" fill="url(#sky)" stroke="url(#edge)"/>
+    <g fill="none" stroke="url(#edge)" opacity=".43">
+      <path d="M-94 478C169 482 238 285 451 195S889 225 1178-2"/><path d="M-94 491C174 490 245 298 458 208S892 233 1178 11"/>
+      <path d="M-110 630C96 582 230 463 404 392S904 375 1184 117"/><path d="M-110 643C101 593 235 477 420 404S919 386 1184 131"/>
+    </g>
+    <path d="M0 0H1100V720H0Z" fill="url(#grain)"/>
+  </svg>
+  <header class="masthead">
+    <div class="edition"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M12 1.5 14.6 9.4 22.5 12 14.6 14.6 12 22.5 9.4 14.6 1.5 12 9.4 9.4Z"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/></svg> VEGA</div>
+    <div class="prototype mono">Prototipo para Windows</div>
+  </header>
+  <main>
+    <div class="assembly">
+      <section class="dock" id="dock" data-state="idle" aria-labelledby="title">
+        <div class="dock-top">
+          <div class="identity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h4l3-6 4 12 3-6h6" stroke-linecap="round" stroke-linejoin="round"/></svg><h1 id="title">Vega</h1><span class="slash" aria-hidden="true">/</span><span class="direction mono">Horizon</span></div>
+          <button class="exit" id="close" type="button" aria-keyshortcuts="Escape">Cerrar <kbd aria-hidden="true">Esc</kbd></button>
+        </div>
+        <div class="wave-field" aria-hidden="true">
+          <svg viewBox="0 0 750 170" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="spectrum" gradientUnits="userSpaceOnUse" x1="0" x2="750" y1="0" y2="0"><stop stop-color="#65f5ff" stop-opacity="0"/><stop offset=".16" stop-color="#45ebff" stop-opacity=".9"/><stop offset=".36" stop-color="#9af5ff"/><stop offset=".54" stop-color="#809aff"/><stop offset=".73" stop-color="#bf88ff"/><stop offset=".87" stop-color="#f3adff"/><stop offset="1" stop-color="#b15bff" stop-opacity="0"/></linearGradient>
+              <pattern id="ticks" width="30" height="10" patternUnits="userSpaceOnUse"><path d="M0 5h4" stroke="#9ab4eb" stroke-opacity=".22"/></pattern>
+              <filter id="bloom" x="-10%" y="-50%" width="120%" height="200%"><feGaussianBlur stdDeviation="3.8"/></filter>
+            </defs>
+            <rect x="11" y="80" width="728" height="10" fill="url(#ticks)"/>
+            <path d="M0 85H750" stroke="url(#spectrum)" opacity=".17"/>
+            <g id="glow" filter="url(#bloom)"></g><g id="filaments"></g>
+          </svg>
+        </div>
+        <div class="state-line mono"><span class="state-dot" aria-hidden="true"></span><span id="status" role="status">Listo para escucharte</span></div>
+        <form class="controls" id="query" aria-describedby="demo-hint">
+          <div class="write">
+            <label class="sr" for="prompt">Escribe tu pregunta a Vega</label>
+            <input id="prompt" name="pregunta" placeholder="¿Qué es el patrón Saga?" autocomplete="off">
+            <button type="submit" class="send" aria-label="Enviar pregunta" title="Enviar pregunta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+          </div>
+          <button type="button" class="mic" id="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6"/></svg> Simular voz</button>
+        </form>
+        <p class="meta" id="demo-hint"><span>Pregunta de ejemplo: ¿Qué es el patrón Saga?</span><span>Sin acceso al micrófono</span></p>
+        <section class="answer" id="answer" aria-labelledby="question" hidden>
+          <div class="answer-top">
+            <h2 id="question">¿Qué es el patrón Saga?</h2>
+            <button class="replay" type="button" id="replay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7.3M3 5v6h6"/></svg> Repetir respuesta</button>
+          </div>
+          <p id="answer-text">El patrón Saga divide una transacción distribuida en pasos locales. Si uno falla, se ejecutan acciones compensatorias para deshacer los efectos de los pasos anteriores.</p>
+          <p class="source">Clase de arquitectura distribuida · <strong>42:05</strong></p>
+        </section>
+      </section>
+      <div class="sleep" id="sleep" hidden>
+        <p>Vega está cerrado</p>
+        <button class="invoke" type="button" id="invoke">Invocar Vega</button>
+      </div>
+    </div>
+  </main>
+  <footer class="desktop-base" aria-hidden="true">
+    <div class="taskbar">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="6"/><path d="m14.5 14.5 5 5"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 6h8l2 3h10v11H2Z"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6Z"/></svg>
+    </div>
+  </footer>
+</div>
+<script>
+  const get = id => document.getElementById(id);
+  const dock = get('dock');
+  const prompt = get('prompt');
+  const mic = get('mic');
+  const replay = get('replay');
+  const answer = get('answer');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const speech = window.speechSynthesis;
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const strands = [];
+  const bloom = [];
+  for (let i = 0; i < 29; i++) {
+    const path = document.createElementNS(svgNS, 'path');
+    path.setAttribute('class', 'strand');
+    path.setAttribute('stroke-width', i % 7 === 0 ? '1.35' : '.75');
+    path.setAttribute('opacity', i % 7 === 0 ? '.92' : String(.33 + (i % 5) * .09));
+    get('filaments').append(path);
+    strands.push(path);
+    if (i % 7 === 0) {
+      const ray = path.cloneNode();
+      ray.setAttribute('stroke-width', '4.5');
+      get('glow').append(ray);
+      bloom[i] = ray;
+    }
+  }
+
+  let phase = 0;
+  let frame = null;
+  let lastFrame = 0;
+  let motionLeft = 0;
+  const amplitudes = { idle: 1, listening: 1.13, thinking: .78, speaking: 1.12, done: 1 };
+  function draw() {
+    const gain = amplitudes[dock.dataset.state];
+    strands.forEach((path, i) => {
+      const u = (i - 14) / 14;
+      let d = '';
+      for (let j = 0; j <= 94; j++) {
+        const x = j / 94;
+        const envelope = Math.sin(Math.PI * x) ** 1.15;
+        const twist = 21 * Math.sin(3.35 * Math.PI * x - .45 + phase);
+        const fold = u * 38 * Math.sin(2.42 * Math.PI * x + phase * .55)
+          + 14 * Math.sin(5.2 * Math.PI * x + u * 2.35 - phase * .55);
+        const y = 85 + envelope * gain * (twist + fold);
+        d += `${j ? 'L' : 'M'}${(750 * x).toFixed(1)} ${y.toFixed(1)}`;
+      }
+      path.setAttribute('d', d);
+      bloom[i]?.setAttribute('d', d);
+    });
+  }
+  function stopFrame() {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+  }
+  function animate(now) {
+    frame = null;
+    const elapsed = Math.min(now - lastFrame, motionLeft);
+    lastFrame = now;
+    motionLeft -= elapsed;
+    phase += elapsed * .00093;
+    draw();
+    startFrame();
+  }
+  function startFrame() {
+    if (frame !== null || document.hidden || dock.hidden || reduced.matches || motionLeft <= 0) return;
+    lastFrame = performance.now();
+    frame = requestAnimationFrame(animate);
+  }
+  function move() {
+    motionLeft = 4200;
+    startFrame();
+  }
+
+  let pending = null;
+  let utterance = null;
+  function pauseTimer() {
+    if (pending?.id == null) return;
+    clearTimeout(pending.id);
+    pending.left = Math.max(0, pending.left - (performance.now() - pending.started));
+    pending.id = null;
+  }
+  function resumeTimer() {
+    if (!pending || pending.id !== null || document.hidden) return;
+    pending.started = performance.now();
+    pending.id = setTimeout(() => {
+      const action = pending.action;
+      pending = null;
+      action();
+    }, pending.left);
+  }
+  function after(delay, action) {
+    pauseTimer();
+    pending = { id: null, left: delay, action };
+    resumeTimer();
+  }
+  function setState(state, label) {
+    dock.dataset.state = state;
+    get('status').textContent = label;
+    mic.setAttribute('aria-disabled', String(['listening', 'thinking', 'speaking'].includes(state)));
+    replay.setAttribute('aria-disabled', String(state === 'speaking'));
+    draw();
+  }
+  function cancelWork() {
+    pauseTimer();
+    pending = null;
+    if (utterance) {
+      utterance = null;
+      speech.cancel();
+    }
+  }
+  function speak() {
+    answer.hidden = false;
+    const localVoice = speech?.getVoices().find(voice => voice.localService && /^es(?:-|$)/i.test(voice.lang));
+    if (!localVoice) {
+      setState('done', 'Respuesta lista · Voz local en español no disponible');
+      return;
+    }
+    setState('speaking', 'Reproduciendo respuesta');
+    const current = new SpeechSynthesisUtterance(`${get('answer-text').textContent} Está en la clase de arquitectura distribuida, minuto cuarenta y dos, segundo cinco.`);
+    current.voice = localVoice;
+    current.lang = localVoice.lang;
+    utterance = current;
+    current.onend = () => {
+      if (utterance !== current) return;
+      utterance = null;
+      setState('done', 'Respuesta lista');
+    };
+    current.onerror = () => {
+      if (utterance !== current) return;
+      utterance = null;
+      setState('done', 'No se pudo reproducir la voz · Lee la respuesta');
+    };
+    speech.speak(current);
+    if (document.hidden) speech.pause();
+  }
+  function think() {
+    setState('thinking', 'Preparando respuesta…');
+    after(900, speak);
+  }
+  mic.addEventListener('click', () => {
+    if (mic.getAttribute('aria-disabled') === 'true') return;
+    cancelWork();
+    answer.hidden = true;
+    setState('listening', 'Escuchando · Simulación');
+    move();
+    after(1200, () => {
+      prompt.value = get('question').textContent;
+      think();
+    });
+  });
+  get('query').addEventListener('submit', event => {
+    event.preventDefault();
+    cancelWork();
+    answer.hidden = true;
+    const query = prompt.value.trim().toLocaleLowerCase('es').replace(/[¿?]/g, '').trim();
+    if (query !== 'qué es el patrón saga') {
+      setState('idle', query ? 'Prueba con la pregunta de ejemplo' : 'Escribe la pregunta de ejemplo');
+      prompt.focus();
+      return;
+    }
+    move();
+    think();
+  });
+  replay.addEventListener('click', () => {
+    if (replay.getAttribute('aria-disabled') === 'true') return;
+    move();
+    speak();
+  });
+  function closeVega() {
+    cancelWork();
+    stopFrame();
+    dock.hidden = true;
+    get('sleep').hidden = false;
+    get('invoke').focus();
+  }
+  get('close').addEventListener('click', closeVega);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.isComposing && !dock.hidden) closeVega();
+  });
+  get('invoke').addEventListener('click', () => {
+    get('sleep').hidden = true;
+    dock.hidden = false;
+    answer.hidden = true;
+    setState('idle', 'Listo para escucharte');
+    mic.focus();
+    move();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopFrame();
+      pauseTimer();
+      if (utterance) speech.pause();
+    } else {
+      startFrame();
+      resumeTimer();
+      if (utterance) speech.resume();
+    }
+  });
+  reduced.addEventListener('change', () => {
+    if (reduced.matches) {
+      stopFrame();
+      phase = 0;
+      draw();
+    } else startFrame();
+  });
+  speech?.getVoices();
+  draw();
+  move();
+</script>
+</body>
+</html>

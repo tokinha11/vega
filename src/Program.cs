@@ -1,0 +1,81 @@
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using Forms = System.Windows.Forms;
+using Point = System.Windows.Point;
+
+namespace Vega
+{
+    internal static class Program
+    {
+        const int HotkeyId = 1, WmHotkey = 0x0312;
+        const uint CtrlShiftNoRepeat = 0x0002 | 0x0004 | 0x4000;
+
+        [DllImport("user32.dll")]
+        static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+        [DllImport("user32.dll")]
+        static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+        [DllImport("user32.dll")]
+        static extern bool DestroyIcon(IntPtr icon);
+
+        static Icon VegaIcon()
+        {
+            using (var bitmap = new Bitmap(32, 32))
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.FillEllipse(Brushes.MidnightBlue, 1, 1, 30, 30);
+                g.FillPolygon(Brushes.PaleTurquoise, new[] {
+                    new PointF(16, 1), new PointF(20, 12), new PointF(31, 16), new PointF(20, 20),
+                    new PointF(16, 31), new PointF(12, 20), new PointF(1, 16), new PointF(12, 12)
+                });
+                IntPtr handle = bitmap.GetHicon();
+                try { return (Icon)Icon.FromHandle(handle).Clone(); }
+                finally { DestroyIcon(handle); }
+            }
+        }
+
+        [STAThread]
+        static void Main()
+        {
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var overlay = new Overlay();
+            var handle = new WindowInteropHelper(overlay).EnsureHandle();
+            var source = HwndSource.FromHwnd(handle);
+            // Keyboard activation has no pointer location. Use the primary notification area.
+            Action invoke = delegate {
+                var work = SystemParameters.WorkArea;
+                overlay.InvokeFrom(new Point(work.Right - 110, work.Bottom + 18));
+            };
+            source.AddHook(delegate(IntPtr window, int message, IntPtr id, IntPtr data, ref bool handled) {
+                if (message == WmHotkey && id.ToInt32() == HotkeyId)
+                {
+                    invoke();
+                    handled = true;
+                }
+                return IntPtr.Zero;
+            });
+            using (var icon = VegaIcon())
+            using (var menu = new Forms.ContextMenuStrip())
+            using (var tray = new Forms.NotifyIcon { Icon = icon, Text = "Vega", ContextMenuStrip = menu })
+            {
+                menu.Items.Add("Invocar a Vega", null, delegate { invoke(); });
+                menu.Items.Add("Salir de Vega", null, delegate { overlay.Dismiss(); app.Shutdown(); });
+                tray.MouseClick += delegate(object sender, Forms.MouseEventArgs e) {
+                    if (e.Button != Forms.MouseButtons.Left) return;
+                    var cursor = Forms.Cursor.Position;
+                    overlay.InvokeFrom(source.CompositionTarget.TransformFromDevice.Transform(new Point(cursor.X, cursor.Y)));
+                };
+                tray.Visible = true;
+                bool registered = RegisterHotKey(handle, HotkeyId, CtrlShiftNoRepeat, (uint)Forms.Keys.Space);
+                if (registered) tray.Text = "Vega · Ctrl + Mayús + Espacio";
+                else tray.ShowBalloonTip(4000, "Vega", "Atajo no disponible. Usa el icono de la bandeja.", Forms.ToolTipIcon.Info);
+                app.Exit += delegate { if (registered) UnregisterHotKey(handle, HotkeyId); };
+                invoke();
+                app.Run();
+            }
+        }
+    }
+}

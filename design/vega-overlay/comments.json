@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "comments": [
+    {
+      "id": "48shsdjq",
+      "file": "01-singularity.html",
+      "selector": "#overlay > div > svg > g > circle:nth-of-type(2)",
+      "excerpt": "",
+      "comment": "Me gusta algo así para darle vida y transmitir que estás realmente hablando con algo innovador.",
+      "createdAt": "2026-12-22T16:32:33.332Z",
+      "status": "resolved",
+      "sentAt": "2026-12-22T16:32:33.339Z",
+      "resolvedAt": "2026-12-22T16:33:04.022Z",
+      "resolution": "Conservé la esfera y animé su halo: respira en espera, se recoge al escuchar, se concentra al pensar y pulsa al responder."
+    },
+    {
+      "id": "mrjebxab",
+      "file": "01-singularity.html",
+      "selector": "body > main > div",
+      "excerpt": "LISTA PARA ESCUCHARTE Escribe tu pregunta a Vega Prueba con «¿Qué es el patrón Saga?»",
+      "comment": "La invocación debería ser más fluida, si Vega está esperando en la bandeja de apps en segundo plano, una animación fluida como saliendo de la bandeja aportaría una experiencia más inmersiva.",
+      "createdAt": "2026-12-22T16:36:40.742Z",
+      "status": "resolved",
+      "sentAt": "2026-12-22T16:36:40.749Z",
+      "resolvedAt": "2026-12-22T16:37:47.153Z",
+      "resolution": "La esfera emerge del icono de la bandeja simulada y crece en una trayectoria curva mientras aparece la barra de consulta."
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-singularity.html",
+  "handoffs": {
+    "01-singularity.html": {
+      "status": "implemented",
+      "queued": false,
+      "sentAt": "2026-12-22T16:38:09.147Z",
+      "startedAt": null,
+      "implementedAt": "2026-12-22T16:43:08.849Z",
+      "note": "Implementación nativa WPF en bin/Vega.exe, sin servidor web. Compilación limpia y comprobación visual en Windows del núcleo, consulta simulada, respuesta y ocultación con Esc."
+    }
+  }
+}
