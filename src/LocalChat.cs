@@ -13,6 +13,8 @@ namespace Vega
     internal sealed class LocalChat
     {
         private const string InvalidStream = "La respuesta local se interrumpió o no tiene formato válido. Revisa el servidor e inténtalo de nuevo.";
+        private const string CloudModel = "Los modelos en la nube no están permitidos. Elige un modelo instalado localmente.";
+        private const string UnverifiedModel = "No se pudo confirmar que el modelo de Ollama sea local. Comprueba que esté instalado y actualiza Ollama si es necesario.";
         private readonly Func<Uri, HttpWebRequest> createRequest;
 
         public LocalChat() : this(uri => (HttpWebRequest)WebRequest.Create(uri)) { }
@@ -34,10 +36,15 @@ namespace Vega
             if (model.IndexOf("://", StringComparison.Ordinal) >= 0 ||
                 model.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase) ||
                 model.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Los modelos en la nube no están permitidos. Elige un modelo instalado localmente.");
+                throw new InvalidOperationException(CloudModel);
             if (onDelta == null) throw new ArgumentNullException("onDelta");
 
             var json = new JavaScriptSerializer();
+            if (provider == "Ollama")
+            {
+                await VerifyOllamaModelAsync(model, json, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             byte[] body = Encoding.UTF8.GetBytes(json.Serialize(new {
                 model = model,
                 stream = true,
@@ -46,22 +53,59 @@ namespace Vega
                     new { role = "user", content = question }
                 }
             }));
-            HttpWebRequest request;
-            try { request = createRequest(endpoint); }
-            catch (WebException ex) { throw ConnectionError(provider, endpoint, ex, cancellationToken); }
-            request.Method = "POST";
-            request.Proxy = null;
-            request.AllowAutoRedirect = false;
-            request.Accept = "text/event-stream";
-            request.ContentType = "application/json; charset=utf-8";
-            request.ContentLength = body.Length;
-
+            var request = PostRequest(endpoint, provider, "text/event-stream", body.Length, cancellationToken);
             using (cancellationToken.Register(request.Abort))
             using (HttpWebResponse response = await OpenAsync(request, body, provider, endpoint, cancellationToken).ConfigureAwait(false))
             using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
             {
                 await ReadEventsAsync(reader, json, provider, onDelta, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        private async Task VerifyOllamaModelAsync(string model, JavaScriptSerializer json, CancellationToken token)
+        {
+            var endpoint = new Uri("http://127.0.0.1:11434/api/show");
+            byte[] body = Encoding.UTF8.GetBytes(json.Serialize(new { model = model }));
+            var request = PostRequest(endpoint, "Ollama", "application/json", body.Length, token);
+            IDictionary<string, object> metadata;
+            using (token.Register(request.Abort))
+            using (HttpWebResponse response = await OpenAsync(request, body, "Ollama", endpoint, token).ConfigureAwait(false))
+            using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+            {
+                try { metadata = json.DeserializeObject(await reader.ReadToEndAsync().ConfigureAwait(false)) as IDictionary<string, object>; }
+                catch (WebException ex) { token.ThrowIfCancellationRequested(); throw new InvalidOperationException(UnverifiedModel, ex); }
+                catch (IOException ex) { token.ThrowIfCancellationRequested(); throw new InvalidOperationException(UnverifiedModel, ex); }
+                catch (ArgumentException ex) { throw new InvalidOperationException(UnverifiedModel, ex); }
+                catch (InvalidOperationException ex) { throw new InvalidOperationException(UnverifiedModel, ex); }
+            }
+            token.ThrowIfCancellationRequested();
+            if (metadata == null || metadata.ContainsKey("error")) throw new InvalidOperationException(UnverifiedModel);
+            foreach (string key in new[] { "remote_model", "remote_host" })
+            {
+                object remote;
+                if (!metadata.TryGetValue(key, out remote)) continue;
+                if (!(remote is string)) throw new InvalidOperationException(UnverifiedModel);
+                if ((string)remote != "") throw new InvalidOperationException(CloudModel);
+            }
+            var details = Field(metadata, "details") as IDictionary<string, object>;
+            var info = Field(metadata, "model_info") as IDictionary<string, object>;
+            if (string.IsNullOrWhiteSpace(Field(details, "format") as string) ||
+                string.IsNullOrWhiteSpace(Field(info, "general.architecture") as string))
+                throw new InvalidOperationException(UnverifiedModel);
+        }
+
+        private HttpWebRequest PostRequest(Uri endpoint, string provider, string accept, int length, CancellationToken token)
+        {
+            HttpWebRequest request;
+            try { request = createRequest(endpoint); }
+            catch (WebException ex) { throw ConnectionError(provider, endpoint, ex, token); }
+            request.Method = "POST";
+            request.Proxy = null;
+            request.AllowAutoRedirect = false;
+            request.Accept = accept;
+            request.ContentType = "application/json; charset=utf-8";
+            request.ContentLength = length;
+            return request;
         }
 
         private static Uri Endpoint(string provider)

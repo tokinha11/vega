@@ -15,6 +15,9 @@ internal static class LocalChatTests
         "data: {\"choices\":[\r\ndata: {\"delta\":{\"content\":\"¡Hola\"}}]}\r\n\r\n";
     private const string Last = "data: {\"choices\":[{\"delta\":{\"content\":\"!\\n\"}}]}\n\ndata: [DONE]\n\n";
     private const string Incomplete = "La respuesta local se interrumpió o no tiene formato válido. Revisa el servidor e inténtalo de nuevo.";
+    private const string LocalMetadata = "\"details\":{\"format\":\"gguf\"},\"model_info\":{\"general.architecture\":\"llama\"}";
+    private const string CloudModel = "Los modelos en la nube no están permitidos. Elige un modelo instalado localmente.";
+    private const string UnverifiedModel = "No se pudo confirmar que el modelo de Ollama sea local. Comprueba que esté instalado y actualiza Ollama si es necesario.";
 
     private static int Main()
     {
@@ -22,7 +25,8 @@ internal static class LocalChatTests
             delegate { Stream("Magnitude", 10100, "/inference/v1/chat/completions"); },
             delegate { Stream("Ollama", 11434, "/v1/chat/completions"); },
             RejectUnsupportedInputs, ReportUnavailable, ReportMissingModel, RejectRedirect,
-            RejectMalformedOrIncompleteStream, CancelBeforeRequest, CancelOpenStream
+            RejectMalformedOrIncompleteStream, RejectCloudAlias, RejectUnverifiedModel,
+            CancelBeforeRequest, CancelOllamaPreflight, CancelOpenStream
         };
         int passed = 0;
         foreach (Action test in tests)
@@ -53,7 +57,7 @@ internal static class LocalChatTests
             await firstDelta.Task;
             SendChunk(wire, Last);
             SendText(wire, "0\r\n\r\n");
-        }))
+        }, provider == "Ollama", "local/model:small"))
         {
             LocalChat client = Client(server, port, path);
             Task request = client.StreamAsync(provider, "local/model:small", "Eres ‘Vega’.\nEscucha.", "¿Qué es una \"Saga\"?", delegate(string delta)
@@ -106,6 +110,67 @@ internal static class LocalChatTests
         ResponseError("200 OK", "data: [DONE]\n\n", "El modelo local no devolvió texto. Prueba otra pregunta u otro modelo instalado.");
     }
 
+    private static void RejectCloudAlias()
+    {
+        MetadataError("200 OK", "{\"remote_model\":\"cloud-engine\"," + LocalMetadata + "}", CloudModel);
+        MetadataError("200 OK", "{\"remote_host\":\"https://ollama.com\"," + LocalMetadata + "}", CloudModel);
+    }
+
+    private static void RejectUnverifiedModel()
+    {
+        MetadataError("200 OK", "{}", UnverifiedModel);
+        MetadataError("200 OK", "{\"remote_host\":null," + LocalMetadata + "}", UnverifiedModel);
+        MetadataError("200 OK", "invalid json", UnverifiedModel);
+        MetadataError("404 Not Found", "{}", "No se encontró el modelo local en Ollama. Comprueba el identificador y que el modelo esté instalado.");
+        MetadataError("307 Temporary Redirect", "", "Ollama intentó redirigir la solicitud. Revisa la configuración del servidor local.",
+            "Location: http://127.0.0.1:1/otro\r\n");
+    }
+
+    private static void MetadataError(string status, string body, string message, string headers = "")
+    {
+        using (var server = new FakeServer(delegate(NetworkStream wire, string requestHeaders, string requestBody)
+        {
+            CheckShow(requestHeaders, requestBody, "ordinary-alias");
+            Send(wire, status, body, headers, "application/json");
+            return Task.FromResult(0);
+        }))
+        {
+            LocalChat client = Client(server, 11434, "/api/show");
+            Task request = client.StreamAsync("Ollama", "ordinary-alias", "private system text", "private question",
+                UnexpectedDelta, CancellationToken.None);
+            Error(message, delegate { WaitForRequest(server, request); });
+            server.Completion.GetAwaiter().GetResult();
+        }
+    }
+
+    private static void CancelOllamaPreflight()
+    {
+        var started = new TaskCompletionSource<bool>();
+        var stop = new TaskCompletionSource<bool>();
+        using (var cancel = new CancellationTokenSource())
+        using (var server = new FakeServer(async delegate(NetworkStream wire, string headers, string body)
+        {
+            CheckShow(headers, body, "model");
+            StartChunks(wire, "application/json");
+            SendChunk(wire, "{");
+            started.TrySetResult(true);
+            await stop.Task;
+        }))
+        {
+            Task request = Client(server, 11434, "/api/show").StreamAsync("Ollama", "model", "sys", "pregunta",
+                UnexpectedDelta, cancel.Token);
+            try
+            {
+                Task ready = Task.WhenAny(started.Task, request, server.Completion, Task.Delay(3000)).GetAwaiter().GetResult();
+                Equal(started.Task, ready);
+                cancel.Cancel();
+                Canceled(cancel.Token, delegate { WaitForRequest(server, request); });
+            }
+            finally { stop.TrySetResult(true); }
+            server.Completion.GetAwaiter().GetResult();
+        }
+    }
+
     private static void CancelBeforeRequest()
     {
         using (var cancel = new CancellationTokenSource())
@@ -128,7 +193,7 @@ internal static class LocalChatTests
             StartChunks(wire);
             SendChunk(wire, First);
             await stop.Task;
-        }))
+        }, true))
         {
             Task request = Client(server, 11434, "/v1/chat/completions").StreamAsync("Ollama", "model", "sys", "pregunta", delegate(string delta)
             {
@@ -160,12 +225,12 @@ internal static class LocalChatTests
         {
             Send(wire, status, body, headers);
             return Task.FromResult(0);
-        }))
+        }, true))
         {
             LocalChat client = Client(server, 11434, "/v1/chat/completions");
             Error(message, delegate {
-                client.StreamAsync("Ollama", "model", "sys", "pregunta", delegate(string d) { actual.Append(d); }, CancellationToken.None)
-                    .GetAwaiter().GetResult();
+                Task request = client.StreamAsync("Ollama", "model", "sys", "pregunta", delegate(string d) { actual.Append(d); }, CancellationToken.None);
+                WaitForRequest(server, request);
             });
             server.Completion.GetAwaiter().GetResult();
             Equal(expectedText, actual.ToString());
@@ -189,8 +254,9 @@ internal static class LocalChatTests
     {
         return new LocalChat(delegate(Uri uri)
         {
-            Equal("http://127.0.0.1:" + port + path, uri.AbsoluteUri);
-            var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + server.Port + path);
+            string expectedPath = port == 11434 && uri.AbsolutePath == "/api/show" ? "/api/show" : path;
+            Equal("http://127.0.0.1:" + port + expectedPath, uri.AbsoluteUri);
+            var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + server.Port + expectedPath);
             request.Proxy = new ForbiddenProxy();
             return request;
         });
@@ -234,14 +300,22 @@ internal static class LocalChatTests
         if (!object.Equals(expected, actual)) throw new Exception("Expected <" + expected + ">; got <" + actual + ">");
     }
 
-    private static void Send(NetworkStream wire, string status, string body, string headers = "")
+    private static void CheckShow(string headers, string body, string model)
     {
-        SendText(wire, "HTTP/1.1 " + status + "\r\nContent-Type: text/event-stream\r\nConnection: close\r\n" + headers + "\r\n" + body);
+        Equal("POST /api/show HTTP/1.1", headers.Split('\n')[0]);
+        var request = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(body);
+        Equal(1, request.Count);
+        Equal(model, request["model"]);
     }
 
-    private static void StartChunks(NetworkStream wire)
+    private static void Send(NetworkStream wire, string status, string body, string headers = "", string contentType = "text/event-stream")
     {
-        SendText(wire, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+        SendText(wire, "HTTP/1.1 " + status + "\r\nContent-Type: " + contentType + "\r\nConnection: close\r\n" + headers + "\r\n" + body);
+    }
+
+    private static void StartChunks(NetworkStream wire, string contentType = "text/event-stream")
+    {
+        SendText(wire, "HTTP/1.1 200 OK\r\nContent-Type: " + contentType + "\r\nTransfer-Encoding: chunked\r\n\r\n");
     }
 
     private static void SendChunk(NetworkStream wire, string value)
@@ -268,11 +342,12 @@ internal static class LocalChatTests
         public int Port { get { return ((IPEndPoint)listener.LocalEndpoint).Port; } }
         public Task Completion { get; private set; }
 
-        public FakeServer(Func<NetworkStream, string, string, Task> respond)
+        public FakeServer(Func<NetworkStream, string, string, Task> respond, bool showLocal = false, string model = "model")
         {
             listener.Start();
             Completion = Task.Run(async delegate
             {
+                for (int i = showLocal ? 0 : 1; i < 2; i++)
                 using (TcpClient client = await listener.AcceptTcpClientAsync())
                 using (NetworkStream wire = client.GetStream())
                 {
@@ -286,7 +361,13 @@ internal static class LocalChatTests
                         foreach (string header in headerText.Split('\n'))
                             if (header.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
                                 length = int.Parse(header.Substring("Content-Length:".Length));
-                        await respond(wire, headerText, Encoding.UTF8.GetString(reader.ReadBytes(length)));
+                        string body = Encoding.UTF8.GetString(reader.ReadBytes(length));
+                        if (i == 0)
+                        {
+                            CheckShow(headerText, body, model);
+                            Send(wire, "200 OK", "{" + LocalMetadata + "}", "", "application/json");
+                        }
+                        else await respond(wire, headerText, body);
                     }
                 }
             });
