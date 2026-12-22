@@ -1,0 +1,12 @@
+# Vega · Local chat and settings
+Branch: feat/local-chat-settings. Windows WPF, C# 5.
+## Specs
+S1 «A mi tambien me entusiasma la idea de que tenga una identidad propia, de hecho sería prometedor poder incorporar un apartado de configuración, donde se puedan elegir algunas que otras opciones tanto de identidad como de configuración, por si en un futuro lanzamos vega para otros usuarios.»
+S2 «En esa configuración tambien debemos poder elegir darle cerebro con Ollama, y no solamente con Magnitude.»
+S3 «Perfecto, pues continuemos mientras se descarga.» (accepted local chat integration replacing simulated answers)
+## Tasks
+T1 S1-S2 · worker · per-user identity and engine settings · pending
+T2 S2-S3 · worker · local chat transport · pending
+T3 S1-S3 · worker · connect overlay and verify · pending
+## Log
+L1 Perfecto, pues continuemos mientras se descarga. A mi tambien me entusiasma la idea de que tenga una identidad propia, de hecho sería prometedor poder incorporar un apartado de configuración, donde se puedan elegir algunas que otras opciones tanto de identidad como de configuración, por si en un futuro lanzamos vega para otros usuarios. En esa configuración tambien debemos poder elegir darle cerebro con Ollama, y no solamente con Magnitude.

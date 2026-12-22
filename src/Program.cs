@@ -61,7 +61,20 @@ namespace Vega
             using (var menu = new Forms.ContextMenuStrip())
             using (var tray = new Forms.NotifyIcon { Icon = icon, Text = "Vega", ContextMenuStrip = menu })
             {
+                SettingsWindow settings = null;
                 menu.Items.Add("Invocar a Vega", null, delegate { invoke(); });
+                menu.Items.Add("Configuración…", null, delegate {
+                    overlay.Dismiss();
+                    if (settings == null)
+                    {
+                        settings = SettingsWindow.CreateForCurrentUser();
+                        if (settings == null) return;
+                        settings.Closed += delegate { settings = null; };
+                        settings.Show();
+                    }
+                    if (settings.WindowState == WindowState.Minimized) settings.WindowState = WindowState.Normal;
+                    settings.Activate();
+                });
                 menu.Items.Add("Salir de Vega", null, delegate { overlay.Dismiss(); app.Shutdown(); });
                 tray.MouseClick += delegate(object sender, Forms.MouseEventArgs e) {
                     if (e.Button != Forms.MouseButtons.Left) return;

@@ -1,0 +1,92 @@
+using System;
+using System.IO;
+using Vega;
+
+internal static class SettingsTests
+{
+    private static int Main(string[] args)
+    {
+        var path = Path.Combine(args[0], "Vega", "settings.xml");
+        int failed = 0;
+        failed += Run("first-run defaults", delegate { FirstRun(path); });
+        failed += Run("identity and model IDs round-trip for both engines", delegate { RoundTrip(path); });
+        failed += Run("selected engine can have no model", delegate { NoModel(path); });
+        failed += Run("system prompt uses the configured name and style", SystemPrompt);
+        Console.WriteLine("{0} passed, {1} failed", 4 - failed, failed);
+        return failed == 0 ? 0 : 1;
+    }
+
+    private static void FirstRun(string path)
+    {
+        var settings = new SettingsStore(path).Load();
+        Equal("Vega", settings.AssistantName);
+        Equal("Clara, cercana y concisa", settings.ResponseStyle);
+        Equal(ChatProvider.Magnitude, settings.Provider);
+        Equal("", settings.MagnitudeModelId);
+        Equal("", settings.OllamaModelId);
+        Equal("", settings.ModelId);
+    }
+
+    private static void RoundTrip(string path)
+    {
+        const string name = "Ío & Vega";
+        const string style = "Sé precisa.\r\nIncluye <ejemplos> cuando ayuden.";
+        const string magnitude = "ExampleOrg/Model-GGUF";
+        const string ollama = "hf.co/ExampleOrg/Model:Q4_K_M";
+
+        new SettingsStore(path).Save(new ChatSettings(name, style, ChatProvider.Ollama, magnitude, ollama));
+        AssertSaved(new SettingsStore(path).Load(), name, style, ChatProvider.Ollama, magnitude, ollama, ollama);
+
+        new SettingsStore(path).Save(new ChatSettings(name, style, ChatProvider.Magnitude, magnitude, ollama));
+        AssertSaved(new SettingsStore(path).Load(), name, style, ChatProvider.Magnitude, magnitude, ollama, magnitude);
+    }
+
+    private static void NoModel(string path)
+    {
+        new SettingsStore(path).Save(new ChatSettings(" ", "", ChatProvider.Ollama, "Some/Model", "  "));
+        AssertSaved(new SettingsStore(path).Load(), "Vega", "Clara, cercana y concisa",
+            ChatProvider.Ollama, "Some/Model", "", "");
+
+        new SettingsStore(path).Save(new ChatSettings("Ío", "Breve", ChatProvider.Magnitude, "", "model:tag"));
+        AssertSaved(new SettingsStore(path).Load(), "Ío", "Breve",
+            ChatProvider.Magnitude, "", "model:tag", "");
+    }
+
+    private static void SystemPrompt()
+    {
+        var settings = new ChatSettings("Ío", "Usa ejemplos cuando sean útiles.", ChatProvider.Ollama, "", "model:tag");
+        Equal("Eres Ío.\nEstilo de respuesta: Usa ejemplos cuando sean útiles.", settings.SystemPrompt);
+    }
+
+    private static void AssertSaved(ChatSettings actual, string name, string style, ChatProvider provider,
+        string magnitude, string ollama, string active)
+    {
+        Equal(name, actual.AssistantName);
+        Equal(style, actual.ResponseStyle);
+        Equal(provider, actual.Provider);
+        Equal(magnitude, actual.MagnitudeModelId);
+        Equal(ollama, actual.OllamaModelId);
+        Equal(active, actual.ModelId);
+    }
+
+    private static int Run(string name, Action test)
+    {
+        try
+        {
+            test();
+            Console.WriteLine("PASS: " + name);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("FAIL: {0}: {1}", name, error.Message);
+            return 1;
+        }
+    }
+
+    private static void Equal<T>(T expected, T actual)
+    {
+        if (!object.Equals(expected, actual))
+            throw new InvalidOperationException(string.Format("Expected [{0}], got [{1}].", expected, actual));
+    }
+}

@@ -1,0 +1,179 @@
+using System;
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Xml;
+
+namespace Vega
+{
+    internal sealed class SettingsWindow : Window
+    {
+        private static readonly Brush Ink = BrushOf("#EDF5FF");
+        private static readonly Brush Muted = BrushOf("#B7C8E5");
+        private static readonly Brush Accent = BrushOf("#9AF4FF");
+        private static readonly Brush Edge = BrushOf("#678EADE5");
+        private static readonly Brush Field = BrushOf("#0D1327");
+
+        private readonly SettingsStore store;
+        private readonly TextBox name;
+        private readonly TextBox style;
+        private readonly ComboBox provider;
+        private readonly TextBox magnitude;
+        private readonly TextBox ollama;
+
+        public static SettingsWindow CreateForCurrentUser()
+        {
+            SettingsStore store;
+            ChatSettings settings;
+            try
+            {
+                store = SettingsStore.ForCurrentUser();
+                settings = store.Load();
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException || error is XmlException)) throw;
+                MessageBox.Show("No se pudo leer la configuración. No se modificó ningún dato. Revisa el archivo de configuración y vuelve a intentarlo.",
+                    "Configuración de Vega", MessageBoxButton.OK, MessageBoxImage.Error);
+                return null;
+            }
+            return new SettingsWindow(store, settings);
+        }
+
+        private SettingsWindow(SettingsStore store, ChatSettings settings)
+        {
+            this.store = store;
+            Title = "Configuración de Vega";
+            FontFamily = new FontFamily("Segoe UI Variable, Segoe UI");
+            FontSize = 14;
+            Width = Math.Min(560, SystemParameters.WorkArea.Width);
+            MinWidth = Math.Min(320, Width);
+            MaxHeight = SystemParameters.WorkArea.Height;
+            SizeToContent = SizeToContent.Height;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = new LinearGradientBrush(ColorOf("#162139"), ColorOf("#19172E"), 60);
+            UseLayoutRounding = true;
+
+            var layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition());
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Content = layout;
+            var form = new StackPanel { Margin = new Thickness(22, 18, 22, 12) };
+            form.Children.Add(new TextBlock { Text = "VEGA · SINGULARITY", FontFamily = new FontFamily("Consolas"),
+                FontSize = 12, Foreground = Accent, Margin = new Thickness(0, 0, 0, 4) });
+            var heading = Text("Configuración", 28, Ink);
+            heading.FontWeight = FontWeights.SemiBold;
+            form.Children.Add(heading);
+            form.Children.Add(Text("Personaliza tu asistente y elige qué motor local responderá.", 14, Muted));
+
+            var identity = AddSection(form, "Identidad");
+            name = Input(settings.AssistantName);
+            AddField(identity, "_Nombre del asistente", name, null);
+            style = Input(settings.ResponseStyle);
+            style.AcceptsReturn = true;
+            style.TextWrapping = TextWrapping.Wrap;
+            style.MinLines = 2;
+            style.MaxLines = 5;
+            style.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            AddField(identity, "Estilo de _respuesta", style, "Describe el tono y la forma de responder.");
+
+            var engine = AddSection(form, "Motor local");
+            provider = new ComboBox { MinHeight = 32, Padding = new Thickness(8, 3, 8, 3) };
+            provider.Items.Add(ChatProvider.Magnitude);
+            provider.Items.Add(ChatProvider.Ollama);
+            provider.SelectedItem = settings.Provider;
+            AddField(engine, "_Motor activo", provider, "Solo se usará el identificador del motor activo.");
+            magnitude = Input(settings.MagnitudeModelId);
+            ollama = Input(settings.OllamaModelId);
+            AddField(engine, "ID de modelo en Ma_gnitude", magnitude, "Pega el ID exacto que muestra Magnitude.");
+            AddField(engine, "ID de modelo en _Ollama", ollama, "Copia el nombre exacto de «ollama list», incluida la etiqueta si aparece.");
+            var emptyHelp = Text("¿Aún no descargaste un modelo? Puedes dejar su ID en blanco y guardar.", 13, Muted);
+            emptyHelp.Margin = new Thickness(0, 10, 0, 0);
+            engine.Children.Add(emptyHelp);
+
+            var footer = new StackPanel { Margin = new Thickness(22, 0, 22, 12) };
+            footer.Children.Add(Text("Los cambios solo se aplican al guardar.", 12, Muted));
+            var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            var save = new Button { Content = "_Guardar", IsDefault = true, MinHeight = 38, Padding = new Thickness(16, 5, 16, 5),
+                Foreground = Field, Background = Accent, Margin = new Thickness(8, 6, 0, 0) };
+            var cancel = new Button { Content = "_Cancelar", MinHeight = 38, Padding = new Thickness(16, 5, 16, 5),
+                Margin = new Thickness(0, 6, 0, 0) };
+            cancel.Click += delegate { Close(); };
+            save.Click += delegate { Save(); };
+            actions.Children.Add(cancel);
+            actions.Children.Add(save);
+            footer.Children.Add(actions);
+            layout.Children.Add(new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false });
+            Grid.SetRow(footer, 1);
+            layout.Children.Add(footer);
+
+            ContentRendered += delegate { name.Focus(); };
+            KeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.Key != Key.Escape) return;
+                e.Handled = true;
+                Close();
+            };
+        }
+
+        private void Save()
+        {
+            try
+            {
+                store.Save(new ChatSettings(name.Text, style.Text, (ChatProvider)provider.SelectedItem, magnitude.Text, ollama.Text));
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException || error is ArgumentException || error is XmlException)) throw;
+                MessageBox.Show(this, "No se pudo guardar la configuración. Tus cambios siguen en esta ventana. Revisa los campos y los permisos de la carpeta de Vega y vuelve a intentarlo.",
+                    Title, MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+            Close();
+        }
+
+        private static StackPanel AddSection(StackPanel form, string title)
+        {
+            var section = new StackPanel();
+            var heading = Text(title, 17, Ink);
+            heading.FontWeight = FontWeights.SemiBold;
+            section.Children.Add(heading);
+            form.Children.Add(new Border { Background = Field, BorderBrush = Edge, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14), Padding = new Thickness(14), Margin = new Thickness(0, 12, 0, 0), Child = section });
+            return section;
+        }
+
+        private static void AddField(StackPanel section, string text, Control input, string help)
+        {
+            var label = new Label { Content = text, Target = input, Foreground = Ink, Padding = new Thickness(0, 7, 0, 3) };
+            AutomationProperties.SetLabeledBy(input, label);
+            section.Children.Add(label);
+            section.Children.Add(input);
+            if (help == null) return;
+            AutomationProperties.SetHelpText(input, help);
+            var hint = Text(help, 12, Muted);
+            hint.Margin = new Thickness(0, 3, 0, 0);
+            section.Children.Add(hint);
+        }
+
+        private static TextBox Input(string value)
+        {
+            var input = new TextBox { Text = value, MinHeight = 32, Padding = new Thickness(8, 5, 8, 5),
+                Background = BrushOf("#162139"), Foreground = Ink, CaretBrush = Ink, BorderBrush = Edge };
+            input.GotKeyboardFocus += delegate { input.BorderBrush = Accent; };
+            input.LostKeyboardFocus += delegate { input.BorderBrush = Edge; };
+            return input;
+        }
+
+        private static TextBlock Text(string text, double size, Brush color)
+        {
+            return new TextBlock { Text = text, FontSize = size, Foreground = color, TextWrapping = TextWrapping.Wrap };
+        }
+
+        private static Color ColorOf(string hex) { return (Color)ColorConverter.ConvertFromString(hex); }
+        private static Brush BrushOf(string hex) { return new SolidColorBrush(ColorOf(hex)); }
+    }
+}

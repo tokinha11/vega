@@ -1,0 +1,102 @@
+using System;
+using System.IO;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace Vega
+{
+    internal enum ChatProvider
+    {
+        Magnitude,
+        Ollama
+    }
+
+    internal sealed class ChatSettings
+    {
+        public ChatSettings(string assistantName, string responseStyle, ChatProvider provider,
+            string magnitudeModelId, string ollamaModelId)
+        {
+            AssistantName = string.IsNullOrWhiteSpace(assistantName) ? "Vega" : assistantName;
+            ResponseStyle = string.IsNullOrWhiteSpace(responseStyle) ? "Clara, cercana y concisa" : responseStyle;
+            Provider = provider;
+            MagnitudeModelId = string.IsNullOrWhiteSpace(magnitudeModelId) ? "" : magnitudeModelId;
+            OllamaModelId = string.IsNullOrWhiteSpace(ollamaModelId) ? "" : ollamaModelId;
+        }
+
+        public string AssistantName { get; private set; }
+        public string ResponseStyle { get; private set; }
+        public ChatProvider Provider { get; private set; }
+        public string MagnitudeModelId { get; private set; }
+        public string OllamaModelId { get; private set; }
+        public string ModelId { get { return Provider == ChatProvider.Ollama ? OllamaModelId : MagnitudeModelId; } }
+        public string SystemPrompt { get { return "Eres " + AssistantName + ".\nEstilo de respuesta: " + ResponseStyle; } }
+    }
+
+    internal sealed class SettingsStore
+    {
+        private readonly string path;
+
+        public SettingsStore(string path)
+        {
+            this.path = Path.GetFullPath(path);
+        }
+
+        public static SettingsStore ForCurrentUser()
+        {
+            var folder = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolderOption.DoNotVerify);
+            if (string.IsNullOrEmpty(folder)) throw new IOException("No se encontró la carpeta de datos del usuario.");
+            return new SettingsStore(Path.Combine(folder, "Vega", "settings.xml"));
+        }
+
+        public ChatSettings Load()
+        {
+            XElement root;
+            try
+            {
+                using (var stream = File.OpenRead(path))
+                using (var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit }))
+                    root = XElement.Load(reader, LoadOptions.PreserveWhitespace);
+            }
+            catch (FileNotFoundException) { return Defaults(); }
+            catch (DirectoryNotFoundException) { return Defaults(); }
+
+            var provider = (string)root.Element("provider");
+            if (root.Name != "settings" || (provider != "Magnitude" && provider != "Ollama"))
+                throw new XmlException("El archivo de configuración de Vega no es válido.");
+
+            return new ChatSettings((string)root.Element("assistantName"), (string)root.Element("responseStyle"),
+                provider == "Ollama" ? ChatProvider.Ollama : ChatProvider.Magnitude,
+                (string)root.Element("magnitudeModelId"), (string)root.Element("ollamaModelId"));
+        }
+
+        public void Save(ChatSettings settings)
+        {
+            var root = new XElement("settings",
+                new XElement("assistantName", settings.AssistantName),
+                new XElement("responseStyle", settings.ResponseStyle),
+                new XElement("provider", settings.Provider),
+                new XElement("magnitudeModelId", settings.MagnitudeModelId),
+                new XElement("ollamaModelId", settings.OllamaModelId));
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var writer = XmlWriter.Create(temporary, new XmlWriterSettings { NewLineHandling = NewLineHandling.Entitize }))
+                    root.Save(writer);
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            }
+            finally
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
+        }
+
+        private static ChatSettings Defaults()
+        {
+            return new ChatSettings(null, null, ChatProvider.Magnitude, null, null);
+        }
+    }
+}
