@@ -31,6 +31,7 @@ namespace Vega
 
         public Guid Id { get; private set; }
         public DateTime UpdatedUtc { get; private set; }
+        // Null when the preview is empty or DPAPI cannot decrypt it; the thread ID remains usable.
         public string FirstQuestion { get; private set; }
     }
 
@@ -59,12 +60,13 @@ namespace Vega
             // SQLite needs write access to recover a hot journal even for a SELECT.
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
             using (var query = db.Prepare(
-                "SELECT t.id, t.updated, first.question FROM threads t JOIN turns first ON first.id = " +
+                "SELECT t.id, t.updated, first.question, first.question IS X'' FROM threads t JOIN turns first ON first.id = " +
                 "(SELECT id FROM turns WHERE thread_id = t.id ORDER BY id LIMIT 1) ORDER BY t.last_turn DESC"))
             {
                 while (query.Read())
                     threads.Add(new HistoryThreadSummary(new Guid(query.Blob(0)),
-                        new DateTime(query.Integer(1), DateTimeKind.Utc), Unprotect(query.Blob(2))));
+                        new DateTime(query.Integer(1), DateTimeKind.Utc),
+                        query.Integer(3) != 0 ? null : UnprotectPreview(query.Blob(2))));
             }
             return threads.ToArray();
         }
@@ -184,6 +186,12 @@ namespace Vega
         {
             if (value == null) throw new ArgumentNullException(parameter);
             return ProtectedData.Protect(Utf8.GetBytes(value), null, DataProtectionScope.CurrentUser);
+        }
+
+        private static string UnprotectPreview(byte[] value)
+        {
+            try { return Unprotect(value); }
+            catch (CryptographicException) { return null; }
         }
 
         private static string Unprotect(byte[] value)

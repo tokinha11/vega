@@ -24,7 +24,7 @@ internal static class OverlayTests
             ProviderError, StreamingControlsFit, CompletedControlsFit, KeepsOnlySuccessfulTurns, BoundsHistory,
             NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears,
             SavesOnlyOptedInCompletions, OptOutInvalidatesPendingSave, NewConversationDetachesSavedThread,
-            BrowseAndResumeExplicitly, DeleteClearsOnlyActiveThread, DeleteAfterOptOutClearsContext,
+            BrowseAndResumeExplicitly, BrowseUnreadablePreview, DeleteClearsOnlyActiveThread, DeleteAfterOptOutClearsContext,
             DeleteAfterReenableClearsContext, MissingThreadIsNotRecreated, SaveFailureKeepsChatUsable,
             MemoryRequiresExplicitConfirmation, MemoryCommandStopsWithoutChangingHistory,
             UsesFreshOptedInMemories, MemoryFailuresAreVisible, MemoryAcceptsOpeningPunctuationAfterAddress,
@@ -511,6 +511,58 @@ internal static class OverlayTests
             Equal(3, store.ListThreads().Length);
             Equal(11, store.ReadThread(id).Turns.Length);
             Equal("continúa el hilo", store.ReadThread(id).Turns.Last().Item1);
+        }, store);
+    }
+
+    private static void BrowseUnreadablePreview()
+    {
+        string path = Path.Combine(scratch, "unreadable-preview", "history.sqlite3");
+        var store = new HistoryStore(path);
+        var kept = store.CreateThread(ChatProvider.Ollama, "local:small", "activa", "una");
+        var unreadable = store.CreateThread(ChatProvider.Ollama, "local:small", "no mostrar", "tampoco mostrar");
+        string label = store.ListThreads()[0].UpdatedUtc.ToLocalTime().ToString("g") + " · Vista previa no disponible";
+        using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+        using (var update = db.Prepare("UPDATE turns SET question = X'00' WHERE thread_id = ?1"))
+        {
+            update.Bind(1, unreadable.ToByteArray());
+            update.Execute();
+        }
+
+        WithOverlay(w =>
+        {
+            Equal(null, w.ResumeThread(kept));
+            w.InvokeFrom(new Point(0, 0));
+            Submit(w, "pendiente");
+            var pending = LocalChat.Token;
+            var window = new HistoryWindow(w);
+            try
+            {
+                window.Show();
+                var list = Controls(window).OfType<ListBox>().Single();
+                var detail = Controls(window).OfType<TextBox>().Single();
+                var resume = Controls(window).OfType<Button>().Single(b => (string)b.Content == "_Retomar");
+                var delete = Controls(window).OfType<Button>().Single(b => (string)b.Content == "_Eliminar…");
+                Equal(2, list.Items.Count);
+                list.SelectedItem = list.Items.Cast<ListBoxItem>().Single(item => (Guid)item.Tag == kept);
+                Equal(true, detail.Text.Contains("activa"));
+                Equal(true, resume.IsEnabled);
+
+                list.SelectedItem = list.Items.Cast<ListBoxItem>().Single(item => (Guid)item.Tag == unreadable);
+                var selected = (ListBoxItem)list.SelectedItem;
+                Equal(label, ((TextBlock)selected.Content).Text);
+                Equal(label, AutomationProperties.GetName(selected));
+                Equal("", detail.Text);
+                Equal(true, VisibleText(window, "No se pudo leer este hilo. Revisa el historial y vuelve a intentarlo."));
+                Equal(false, resume.IsEnabled);
+                Equal(true, delete.IsEnabled);
+                resume.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Equal(true, VisibleText(window, "No se pudo retomar este hilo. La conversación activa no cambió."));
+                Equal(false, pending.IsCancellationRequested);
+                Equal("pendiente", LocalChat.Question);
+                History("activa", "una");
+                Equal(2, store.ListThreads().Length);
+            }
+            finally { window.Close(); }
         }, store);
     }
 

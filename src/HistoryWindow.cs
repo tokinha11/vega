@@ -113,7 +113,8 @@ namespace Vega
                 foreach (var row in overlay.History.ListThreads())
                 {
                     string label = row.UpdatedUtc.ToLocalTime().ToString("g") + " · " +
-                        row.FirstQuestion.Replace('\r', ' ').Replace('\n', ' ');
+                        (row.FirstQuestion == null ? "Vista previa no disponible" :
+                            row.FirstQuestion.Replace('\r', ' ').Replace('\n', ' '));
                     var item = new ListBoxItem { Tag = row.Id, Padding = new Thickness(8, 5, 8, 5),
                         Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis } };
                     AutomationProperties.SetName(item, label);
