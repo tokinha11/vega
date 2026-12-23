@@ -39,7 +39,9 @@ namespace Vega
             var memories = new List<PersonalMemory>();
             // Read/write access allows SQLite to recover a hot journal without creating a database on read.
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
-            using (var query = db.Prepare("SELECT id, text FROM memories ORDER BY rowid LIMIT ?1"))
+            // An invalid key cannot safely identify a record for editing or deletion.
+            using (var query = db.Prepare("SELECT id, text FROM memories WHERE typeof(id) = 'blob' " +
+                "AND length(id) = 16 ORDER BY rowid LIMIT ?1"))
             {
                 query.Bind(1, MaxItems + 1);
                 while (query.Read())

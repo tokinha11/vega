@@ -19,10 +19,38 @@ internal static class MemoryTests
             + Run("500 UTF-16 units accepted; invalid input preserves records and capacity", () => TextLimit(root))
             + Run("32 memories accepted; extra adds are rejected without eviction", () => CountLimit(root))
             + Run("unreadable rows remain visible, cannot be edited and can be deleted", () => Unreadable(root))
+            + Run("malformed IDs do not hide healthy memories", () => MalformedId(root))
             + Run("an inaccessible store reports failure without replacing data", () => Inaccessible(root))
             + Run("management displays healthy and damaged entries; invalid edit stays open", () => Management(root));
-        Console.WriteLine("{0} passed, {1} failed", 8 - failed, failed);
+        Console.WriteLine("{0} passed, {1} failed", 9 - failed, failed);
         return failed == 0 ? 0 : 1;
+    }
+
+    private static void MalformedId(string root)
+    {
+        string path = Path.Combine(root, "bad-id.sqlite3");
+        var store = new MemoryStore(path);
+        Guid damaged = store.Add("Dañado");
+        Guid healthy = store.Add("Conservar");
+        using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+        {
+            db.Execute("PRAGMA ignore_check_constraints = ON");
+            using (var cmd = db.Prepare("UPDATE memories SET id = X'00' WHERE id = ?1"))
+            {
+                cmd.Bind(1, damaged.ToByteArray());
+                cmd.Execute();
+            }
+        }
+        var before = File.ReadAllBytes(path);
+        Equal("Conservar", store.List().Single(x => x.Id == healthy).Text);
+        var window = new MemoriesWindow(store);
+        try
+        {
+            var list = Controls(window).OfType<ListBox>().Single();
+            Equal(true, list.Items.OfType<ListBoxItem>().Any(x => object.Equals(x.Tag, healthy)));
+        }
+        finally { window.Close(); }
+        Equal(true, before.SequenceEqual(File.ReadAllBytes(path)));
     }
 
     private static void Absent(string root)
