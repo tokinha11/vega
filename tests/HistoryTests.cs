@@ -22,10 +22,11 @@ internal static class HistoryTests
             + Run("private fields never appear as plaintext on disk", delegate { PrivateFields(root); })
             + Run("deletion affects one thread and stale append cannot recreate it", delegate { Delete(root); })
             + Run("failure is reported and leaves stored history unchanged", delegate { Failure(root); })
-            + Run("unreadable preview leaves both threads listed and permits selective deletion", delegate { UnreadablePreview(root); })
+            + Run("unreadable preview leaves both threads listed and permits selective deletion", delegate { UnreadablePreview(root, false); })
+            + Run("empty preview blob leaves both threads listed and permits selective deletion", delegate { UnreadablePreview(root, true); })
             + Run("list recovers a hot journal without a new save", delegate { Recover(root, true); })
             + Run("thread read recovers a hot journal without a new save", delegate { Recover(root, false); });
-        Console.WriteLine("{0} passed, {1} failed", 8 - failed, failed);
+        Console.WriteLine("{0} passed, {1} failed", 9 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -149,15 +150,16 @@ internal static class HistoryTests
         Equal(Tuple.Create("keep", "keep answer"), thread.Turns[0]);
     }
 
-    private static void UnreadablePreview(string root)
+    private static void UnreadablePreview(string root, bool empty)
     {
-        string path = Path.Combine(root, "unreadable-preview.sqlite3");
+        string path = Path.Combine(root, empty ? "empty-preview.sqlite3" : "unreadable-preview.sqlite3");
         var store = new HistoryStore(path);
         Guid kept = store.CreateThread(ChatProvider.Ollama, "two", "keep", "keep answer");
         Guid unreadable = store.CreateThread(ChatProvider.Magnitude, "one", "unreadable", "answer");
         DateTime updated = store.ListThreads()[0].UpdatedUtc;
         using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
-        using (var update = db.Prepare("UPDATE turns SET question = X'00' WHERE thread_id = ?1"))
+        using (var update = db.Prepare(empty ? "UPDATE turns SET question = X'' WHERE thread_id = ?1"
+            : "UPDATE turns SET question = X'00' WHERE thread_id = ?1"))
         {
             update.Bind(1, unreadable.ToByteArray());
             update.Execute();
@@ -170,7 +172,9 @@ internal static class HistoryTests
         Equal(null, list[0].FirstQuestion);
         Equal(kept, list[1].Id);
         Equal("keep", list[1].FirstQuestion);
-        Throws<CryptographicException>(delegate { store.ReadThread(unreadable); });
+        Equal(Tuple.Create("keep", "keep answer"), store.ReadThread(kept).Turns[0]);
+        if (empty) Throws<IOException>(delegate { store.ReadThread(unreadable); });
+        else Throws<CryptographicException>(delegate { store.ReadThread(unreadable); });
         Equal(unreadable, store.ListThreads()[0].Id);
         Equal(true, store.DeleteThread(unreadable));
         Equal(null, store.ReadThread(unreadable));
