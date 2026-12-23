@@ -24,7 +24,8 @@ internal static class OverlayTests
             ProviderError, StreamingControlsFit, CompletedControlsFit, KeepsOnlySuccessfulTurns, BoundsHistory,
             NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears,
             SavesOnlyOptedInCompletions, OptOutInvalidatesPendingSave, NewConversationDetachesSavedThread,
-            BrowseAndResumeExplicitly, DeleteClearsOnlyActiveThread, MissingThreadIsNotRecreated, SaveFailureKeepsChatUsable };
+            BrowseAndResumeExplicitly, DeleteClearsOnlyActiveThread, DeleteAfterOptOutClearsContext,
+            DeleteAfterReenableClearsContext, MissingThreadIsNotRecreated, SaveFailureKeepsChatUsable };
         int passed = 0;
         foreach (Action test in tests)
         {
@@ -522,6 +523,52 @@ internal static class OverlayTests
             Complete(w, "separada");
             Equal(null, store.ReadThread(active));
             Equal("nueva=separada", SavedTurns(store.ReadThread(store.ListThreads().Single().Id)));
+        }, store);
+    }
+
+    private static void DeleteAfterOptOutClearsContext() { AssertDeletingDetachedThreadClearsContext(false); }
+
+    private static void DeleteAfterReenableClearsContext() { AssertDeletingDetachedThreadClearsContext(true); }
+
+    private static void AssertDeletingDetachedThreadClearsContext(bool reenable)
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "delete-detached-" + reenable, "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "delete-this-private-question");
+            Complete(w, "delete-this-private-answer");
+            var id = store.ListThreads().Single().Id;
+            SetHistory(w, false);
+            if (reenable)
+            {
+                SetHistory(w, true);
+                Submit(w, "hilo nuevo");
+                History("delete-this-private-question", "delete-this-private-answer");
+                Complete(w, "otra respuesta");
+                Equal("delete-this-private-question=delete-this-private-answer", SavedTurns(store.ReadThread(id)));
+                Equal("hilo nuevo=otra respuesta", SavedTurns(store.ReadThread(store.ListThreads().First().Id)));
+                Equal(2, store.ListThreads().Length);
+            }
+            Submit(w, "pendiente");
+            if (reenable) History("delete-this-private-question", "delete-this-private-answer", "hilo nuevo", "otra respuesta");
+            else History("delete-this-private-question", "delete-this-private-answer");
+            var token = LocalChat.Token;
+            var staleDelta = LocalChat.Delta;
+            var staleCompletion = LocalChat.Completion;
+            Equal(true, w.DeleteThread(id));
+            Equal(null, store.ReadThread(id));
+            bool canceled = token.IsCancellationRequested;
+            staleDelta("respuesta atrasada");
+            staleCompletion.SetResult(true);
+            Drain();
+            w.Dismiss();
+            w.InvokeFrom(new Point(0, 0));
+            Submit(w, "después de eliminar");
+            Equal("canceled=True; outbound=", "canceled=" + canceled + "; outbound=" +
+                string.Join("|", LocalChat.History.Select(turn => turn.Item1 + "=" + turn.Item2)));
+            Equal(reenable ? 1 : 0, store.ListThreads().Length);
+            if (reenable) Equal("hilo nuevo=otra respuesta", SavedTurns(store.ReadThread(store.ListThreads().Single().Id)));
         }, store);
     }
 

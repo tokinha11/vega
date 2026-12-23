@@ -56,7 +56,7 @@ namespace Vega
         private readonly LocalChat chat = new LocalChat();
         private readonly Conversation conversation = new Conversation();
         private HistoryStore historyStore;
-        private Guid? activeThread;
+        private Guid? appendTarget;
         private bool savePendingTurn;
         private ChatSettings lastChatSettings;
         private CancellationTokenSource request;
@@ -251,16 +251,16 @@ namespace Vega
                     "» en «Configuración…», guarda los cambios y vuelve a intentarlo.";
 
             NewConversation();
-            foreach (var turn in thread.Turns) conversation.Add(turn.Item1, turn.Item2);
+            foreach (var turn in thread.Turns) conversation.Add(turn.Item1, turn.Item2, id);
             lastChatSettings = settings;
-            activeThread = id;
+            appendTarget = id;
             return null;
         }
 
         internal bool DeleteThread(Guid id)
         {
             bool deleted = History.DeleteThread(id);
-            if (activeThread == id) NewConversation();
+            if (appendTarget == id || conversation.ContainsThread(id)) NewConversation();
             return deleted;
         }
 
@@ -288,7 +288,7 @@ namespace Vega
 
         private void DetachHistory()
         {
-            activeThread = null;
+            appendTarget = null;
             savePendingTurn = false;
         }
 
@@ -470,8 +470,8 @@ namespace Vega
                     savePendingTurn = false;
                     if (failure != null) { ShowIssue(failure); return; }
                     string reply = transcript.Text;
-                    conversation.Add(text, reply);
-                    if (shouldSave) SaveTurn(settings, text, reply);
+                    Guid? threadId = shouldSave ? SaveTurn(settings, text, reply) : null;
+                    conversation.Add(text, reply, threadId);
                     replay.Visibility = Visibility.Visible;
                     Place(null);
                     Speak();
@@ -479,34 +479,36 @@ namespace Vega
             }
         }
 
-        private void SaveTurn(ChatSettings submitted, string question, string reply)
+        private Guid? SaveTurn(ChatSettings submitted, string question, string reply)
         {
             var current = ReadSettings();
             if (current == null)
             {
                 ShowNotice("No se guardó este intercambio: no se pudo leer la configuración.");
-                return;
+                return null;
             }
-            if (!current.SaveHistory) { DetachHistory(); return; }
+            if (!current.SaveHistory) { DetachHistory(); return null; }
             if (EngineChanged(submitted, current))
             {
                 ShowNotice("No se guardó este intercambio porque cambió el motor o el modelo activo.");
-                return;
+                return null;
             }
             try
             {
-                if (!activeThread.HasValue)
-                    activeThread = History.CreateThread(submitted.Provider, submitted.ModelId, question, reply);
-                else if (!History.AppendTurn(activeThread.Value, question, reply))
+                if (!appendTarget.HasValue)
+                    appendTarget = History.CreateThread(submitted.Provider, submitted.ModelId, question, reply);
+                else if (!History.AppendTurn(appendTarget.Value, question, reply))
                 {
                     DetachHistory();
                     ShowNotice("No se guardó este intercambio: el hilo ya no está en el historial.");
                 }
+                return appendTarget;
             }
             catch (Exception error)
             {
                 if (!IsHistoryError(error)) throw;
                 ShowNotice("No se pudo guardar este intercambio. La respuesta sigue disponible aquí. Revisa el acceso a la carpeta de Vega.");
+                return null;
             }
         }
 
