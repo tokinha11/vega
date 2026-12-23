@@ -155,9 +155,11 @@ internal static class OverlayTests
         WithOverlay(w =>
         {
             SettingsStore.Error = new System.Xml.XmlException();
-            Submit(w, "pregunta");
+            PressEnter(w, "pregunta");
             Wait(() => VisibleText(w, "No se pudo leer la configuración. Revisa el archivo de configuración y vuelve a intentarlo."));
             Equal(null, LocalChat.Question);
+            Equal("pregunta", Controls(w).OfType<TextBox>().Single().Text);
+            Equal(true, VisibleText(w, "pregunta"));
         });
     }
 
