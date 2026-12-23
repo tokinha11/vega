@@ -22,6 +22,8 @@ Start Magnitude or Ollama and download a local chat model. Vega does not install
 
 **Guardar historial** in **Configuración…** is off by default, including when upgrading. Enable it and choose **Guardar** to opt into local storage of future completed exchanges. Turning it off stops future saves without deleting saved conversations.
 
+History uses the Windows 10/11 system SQLite library and `%LOCALAPPDATA%\Vega\history.sqlite3`. Vega protects questions, replies and the thread's engine and model with Windows DPAPI for the current user before writing to SQLite. IDs, timing, sizes and counts are not encrypted. This does not isolate data from other programs running as you. Keep using a trusted local engine; it may have its own logging policy. Deletion removes the thread from the database, not necessarily from backups or recoverable disk pages.
+
 The active context sent to the model retains up to 8 completed question–answer pairs and 16,000 UTF-16 code units of prior history, dropping the oldest whole pairs first. A completed pair that exceeds the limit clears the previous history and is not retained. Failed or cancelled answers do not enter history.
 
 Saving a different active engine or model starts a fresh conversation, even if you switch back before asking again. Vega also checks for changes to the active engine or model before each question.

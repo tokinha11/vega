@@ -7,7 +7,7 @@ S3 «Abrir un hilo vacío y permitir retomar otro (recomendado)» «Puedes consu
 S4 «Hasta que las borre manualmente» «Mantiene los hilos hasta que decidas eliminarlos desde el historial.»
 ## Tasks
 T1 S1,S4 · worker · protected per-user store · pending
-T2 S2 · worker · opt-in preference · pending
+T2 S2 · worker · opt-in preference · 3f54457 (91 lines). RED missing setting → GREEN 7/7, build and 390×510 render passed.
 T3 S1-S4 · worker · connect thread history, browse, resume and delete · pending
 ## Log
 L1 Todos los cambios revisados y aprovados podemos juntarlos a la rama main y publicarlos en el repositorio principal, y ahora continuamos con la siguiente fase.
