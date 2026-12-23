@@ -64,6 +64,7 @@ namespace Vega
             using (var tray = new Forms.NotifyIcon { Icon = icon, Text = "Vega", ContextMenuStrip = menu })
             {
                 SettingsWindow settings = null;
+                MemoriesWindow memories = null;
                 menu.Items.Add("Invocar a Vega", null, delegate { invoke(); });
                 menu.Items.Add("Nueva conversación", null, delegate { overlay.NewConversation(); });
                 menu.Items.Add("Historial…", null, delegate {
@@ -76,6 +77,23 @@ namespace Vega
                     else history.RefreshThreads();
                     if (history.WindowState == WindowState.Minimized) history.WindowState = WindowState.Normal;
                     history.Activate();
+                });
+                menu.Items.Add("Recuerdos…", null, delegate {
+                    if (memories == null)
+                    {
+                        try { memories = new MemoriesWindow(MemoryStore.ForCurrentUser()); }
+                        catch (Exception error)
+                        {
+                            if (!MemoryStore.IsStorageError(error)) throw;
+                            MessageBox.Show("No se pudo acceder a los recuerdos de Vega.", "Recuerdos de Vega");
+                            return;
+                        }
+                        memories.Closed += delegate { memories = null; };
+                        memories.Show();
+                    }
+                    else memories.RefreshMemories();
+                    if (memories.WindowState == WindowState.Minimized) memories.WindowState = WindowState.Normal;
+                    memories.Activate();
                 });
                 menu.Items.Add("Configuración…", null, delegate {
                     if (history != null) history.Close();

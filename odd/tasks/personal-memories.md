@@ -6,7 +6,7 @@ S2 «Vega, recuerda que…» «Confirmar cada recuerdo (recomendado)» «Vega te
 S3 «Al activar «Usar recuerdos» en Configuración» «Desactivado por defecto. Al activarlo, el motor local recibe los recuerdos en las consultas, incluso en hilos nuevos.»
 ## Tasks
 T1 S1 · worker · protected store and management · pending
-T2 S3 · worker · opt-in preference and transport · pending
+T2 S3 · worker · opt-in preference and transport · 69e667d (137 lines). RED missing API → GREEN 9 settings, 17 transport, 22 overlay tests; build passed.
 T3 S1-S3 · worker · confirm locally and integrate · pending
 ## Log
 L1 Bien, publicamos esta rama y continuamos con la fase 3

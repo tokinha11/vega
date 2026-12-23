@@ -1,0 +1,240 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using Vega;
+
+internal static class MemoryTests
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        string root = args[0];
+        int failed = Run("absent store is not created by list, edit or delete", () => Absent(root))
+            + Run("explicit memories survive reopening and edits; deletion is selective", () => RoundTrip(root))
+            + Run("add and edit do not leave plaintext in SQLite files", () => PrivateText(root))
+            + Run("500 UTF-16 units accepted; invalid input preserves records and capacity", () => TextLimit(root))
+            + Run("32 memories accepted; extra adds are rejected without eviction", () => CountLimit(root))
+            + Run("unreadable rows remain visible, cannot be edited and can be deleted", () => Unreadable(root))
+            + Run("an inaccessible store reports failure without replacing data", () => Inaccessible(root))
+            + Run("management displays healthy and damaged entries; invalid edit stays open", () => Management(root));
+        Console.WriteLine("{0} passed, {1} failed", 8 - failed, failed);
+        return failed == 0 ? 0 : 1;
+    }
+
+    private static void Absent(string root)
+    {
+        string folder = Path.Combine(root, "absent");
+        var store = new MemoryStore(Path.Combine(folder, "memories.sqlite3"));
+        Guid missing = Guid.NewGuid();
+        Equal(0, store.List().Length);
+        Equal(false, store.Edit(missing, "No crear"));
+        Equal(false, store.Delete(missing));
+        Equal(false, Directory.Exists(folder));
+    }
+
+    private static void RoundTrip(string root)
+    {
+        string path = Path.Combine(root, "roundtrip.sqlite3");
+        var store = new MemoryStore(path);
+        string text = "¿Qué? ' ; --\nÑ 😀 ";
+        Guid first = store.Add(text);
+        Guid second = store.Add("Segundo");
+        store = new MemoryStore(path);
+        Equal(2, store.List().Length);
+        Equal(text, store.List().Single(x => x.Id == first).Text);
+        Equal(true, store.Edit(first, "Editado"));
+        Equal("Editado", new MemoryStore(path).List().Single(x => x.Id == first).Text);
+        Equal(true, store.Delete(first));
+        Equal(false, store.Delete(first));
+        Equal(false, store.Edit(first, "No recrear"));
+        var kept = new MemoryStore(path).List().Single();
+        Equal(second, kept.Id);
+        Equal("Segundo", kept.Text);
+    }
+
+    private static void PrivateText(string root)
+    {
+        string folder = Path.Combine(root, "private");
+        string path = Path.Combine(folder, "memories.sqlite3");
+        var store = new MemoryStore(path);
+        const string original = "Recuerdo sintético privado E80B71";
+        const string edited = "Recuerdo sintético editado CE9825";
+        Guid id = store.Add(original);
+        Equal(true, store.Edit(id, edited));
+        foreach (string file in Directory.GetFiles(folder))
+        {
+            var bytes = File.ReadAllBytes(file);
+            foreach (string value in new[] { original, edited })
+                foreach (var encoding in new[] { Encoding.UTF8, Encoding.Unicode })
+                {
+                    var needle = encoding.GetBytes(value);
+                    for (int i = 0; i <= bytes.Length - needle.Length; i++)
+                        if (bytes[i] == needle[0] && bytes.Skip(i).Take(needle.Length).SequenceEqual(needle))
+                            throw new InvalidOperationException("Se encontró texto en claro en SQLite.");
+                }
+        }
+        Equal(edited, new MemoryStore(path).List().Single().Text);
+    }
+
+    private static void TextLimit(string root)
+    {
+        var store = new MemoryStore(Path.Combine(root, "length.sqlite3"));
+        string limit = new string('a', 498) + "😀";
+        string tooLong = limit + "b";
+        Guid id = store.Add(limit);
+        Equal(limit, store.List().Single().Text);
+        foreach (string bad in new[] { null, "", " \t\r\n", tooLong, "\uD800" })
+        {
+            Throws<ArgumentException>(() => store.Add(bad));
+            Throws<ArgumentException>(() => store.Edit(id, bad));
+            var unchanged = store.List().Single();
+            Equal(id, unchanged.Id);
+            Equal(limit, unchanged.Text);
+        }
+        string edited = "😀" + new string('b', 498);
+        Equal(true, store.Edit(id, edited));
+        Equal(edited, store.List().Single().Text);
+    }
+
+    private static void CountLimit(string root)
+    {
+        string path = Path.Combine(root, "limit.sqlite3");
+        var store = new MemoryStore(path);
+        var items = Enumerable.Range(1, 32).ToDictionary(n => store.Add("Recuerdo " + n), n => "Recuerdo " + n);
+        Throws<InvalidOperationException>(() => new MemoryStore(path).Add("Uno de más"));
+        var unchanged = store.List();
+        Equal(32, unchanged.Length);
+        foreach (var item in unchanged) Equal(items[item.Id], item.Text);
+        Equal(true, store.Delete(unchanged[0].Id));
+        Guid replacement = store.Add("Espacio recuperado");
+        var after = store.List();
+        Equal(32, after.Length);
+        Equal("Espacio recuperado", after.Single(x => x.Id == replacement).Text);
+    }
+
+    private static void Unreadable(string root)
+    {
+        string path = Path.Combine(root, "damaged.sqlite3");
+        var store = new MemoryStore(path);
+        Guid unreadable = store.Add("Dañar solo este");
+        Guid healthy = store.Add("Conservar");
+        Damage(path, unreadable);
+        var list = store.List();
+        Equal(2, list.Length);
+        Equal(false, list.Single(x => x.Id == unreadable).IsReadable);
+        Equal(null, list.Single(x => x.Id == unreadable).Text);
+        Equal(true, list.Single(x => x.Id == healthy).IsReadable);
+        Equal("Conservar", list.Single(x => x.Id == healthy).Text);
+        Throws<InvalidDataException>(() => store.Edit(unreadable, "No reemplazar"));
+        Equal(false, new MemoryStore(path).List().Single(x => x.Id == unreadable).IsReadable);
+        Equal(true, store.Edit(healthy, "Aún legible"));
+        Equal(true, store.Delete(unreadable));
+        var kept = store.List().Single();
+        Equal(healthy, kept.Id);
+        Equal("Aún legible", kept.Text);
+    }
+
+    private static void Inaccessible(string root)
+    {
+        string path = Path.Combine(root, "locked.sqlite3");
+        var store = new MemoryStore(path);
+        Guid id = store.Add("No perder");
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Throws<IOException>(() => store.List());
+            Throws<IOException>(() => store.Add("No agregar"));
+            Throws<IOException>(() => store.Edit(id, "No editar"));
+            Throws<IOException>(() => store.Delete(id));
+        }
+        var kept = new MemoryStore(path).List().Single();
+        Equal(id, kept.Id);
+        Equal("No perder", kept.Text);
+    }
+
+    private static void Management(string root)
+    {
+        string path = Path.Combine(root, "window.sqlite3");
+        var store = new MemoryStore(path);
+        var window = new MemoriesWindow(store);
+        try
+        {
+            var controls = Controls(window).ToArray();
+            Equal(1, controls.OfType<ListBox>().Count());
+            var list = controls.OfType<ListBox>().Single();
+            var editor = controls.OfType<TextBox>().Single();
+            var status = controls.OfType<TextBlock>().Single(x => x.Text == "No hay recuerdos guardados.");
+            Guid damaged = store.Add("Dañar en la lista");
+            Guid healthy = store.Add("Conservar en la lista");
+            Damage(path, damaged);
+            window.RefreshMemories();
+            Equal(2, list.Items.Count);
+            var edit = controls.OfType<Button>().Single(x => (string)x.Content == "_Editar");
+            var delete = controls.OfType<Button>().Single(x => (string)x.Content == "_Eliminar…");
+            list.SelectedItem = list.Items.Cast<ListBoxItem>().Single(x => (Guid)x.Tag == damaged);
+            Equal(true, delete.IsEnabled);
+            Equal(false, edit.IsEnabled);
+            Equal("No se pudo leer este recuerdo. Puedes eliminarlo.", status.Text);
+            list.SelectedItem = list.Items.Cast<ListBoxItem>().Single(x => (Guid)x.Tag == healthy);
+            Equal("Conservar en la lista", editor.Text);
+            Equal(true, editor.IsReadOnly);
+            Equal(true, edit.IsEnabled);
+            edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, editor.IsReadOnly);
+            string invalid = new string('a', 501);
+            editor.Text = invalid;
+            edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal("El recuerdo no puede superar 500 unidades UTF-16.", status.Text);
+            Equal(false, editor.IsReadOnly);
+            Equal(invalid, editor.Text);
+            Equal("Conservar en la lista", store.List().Single(x => x.Id == healthy).Text);
+            editor.Text = "Cambio local";
+            edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal("Recuerdo guardado.", status.Text);
+            Equal(true, editor.IsReadOnly);
+            Equal("Cambio local", store.List().Single(x => x.Id == healthy).Text);
+            Equal(2, list.Items.Count);
+        }
+        finally { window.Close(); }
+    }
+
+    private static void Damage(string path, Guid id)
+    {
+        // Inject a single invalid DPAPI payload; observe the outcome via store/window APIs.
+        using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+        using (var write = db.Prepare("UPDATE memories SET text = X'010203' WHERE id = ?1"))
+        {
+            write.Bind(1, id.ToByteArray());
+            write.Execute();
+        }
+    }
+
+    private static IEnumerable<DependencyObject> Controls(DependencyObject root)
+    {
+        yield return root;
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+            foreach (var nested in Controls(child)) yield return nested;
+    }
+
+    private static int Run(string name, Action test)
+    {
+        try { test(); Console.WriteLine("PASS: " + name); return 0; }
+        catch (Exception error) { Console.Error.WriteLine("FAIL: {0}: {1}", name, error); return 1; }
+    }
+
+    private static void Throws<T>(Action action) where T : Exception
+    {
+        try { action(); }
+        catch (T) { return; }
+        throw new InvalidOperationException("Expected " + typeof(T).Name);
+    }
+
+    private static void Equal<T>(T expected, T actual)
+    {
+        if (!object.Equals(expected, actual))
+            throw new InvalidOperationException(string.Format("Expected [{0}], got [{1}].", expected, actual));
+    }
+}
