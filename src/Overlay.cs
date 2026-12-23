@@ -503,15 +503,7 @@ namespace Vega
             Stop();
             if (settings == null)
             {
-                // A command after an explicit address may use a configured name we cannot verify.
-                int separator = text.IndexOfAny(new[] { ',', ':' });
-                string memory;
-                if (separator >= 0 && MemoryCommand.TryRead(text.Substring(separator + 1), null, out memory))
-                {
-                    ClearPrompt();
-                    text = "";
-                }
-                BeginAnswer(text);
+                BeginAnswer("");
                 ShowIssue("No se pudo leer la configuración. Revisa el archivo de configuración y vuelve a intentarlo.");
                 return;
             }

@@ -152,15 +152,33 @@ internal static class OverlayTests
 
     private static void SettingsError()
     {
+        var history = new HistoryStore(Path.Combine(scratch, "settings-error", "history.sqlite3"));
         WithOverlay(w =>
         {
+            SettingsStore.Current.SaveHistory = true;
             SettingsStore.Error = new System.Xml.XmlException();
-            PressEnter(w, "pregunta");
-            Wait(() => VisibleText(w, "No se pudo leer la configuración. Revisa el archivo de configuración y vuelve a intentarlo."));
-            Equal(null, LocalChat.Question);
-            Equal("pregunta", Controls(w).OfType<TextBox>().Single().Text);
-            Equal(true, VisibleText(w, "pregunta"));
-        });
+            var input = Controls(w).OfType<TextBox>().Single();
+            foreach (string draft in new[] { "pregunta", "Traduce: recuerda que el taller empieza a las ocho",
+                "Nova Azul recuerda que synthetic private B", "Nova, recuerda que no mostrar con identidad desconocida" })
+            {
+                string previous = draft.Substring(0, draft.Length - 1);
+                input.Text = previous;
+                input.Select(previous.Length, 0);
+                input.SelectedText = draft.Substring(previous.Length);
+                Equal(true, input.CanUndo);
+                PressEnter(w, draft);
+                Equal(true, VisibleText(w, "No se pudo leer la configuración. Revisa el archivo de configuración y vuelve a intentarlo."));
+                Equal(draft, input.Text);
+                Equal(false, VisibleText(w, draft));
+                Equal(null, LocalChat.Question);
+                Equal(null, LocalChat.Completion);
+                Equal(0, history.ListThreads().Length);
+                input.Undo();
+                Equal(previous, input.Text);
+                input.Redo();
+                Equal(draft, input.Text);
+            }
+        }, history);
     }
 
     private static void ProviderError()
@@ -634,11 +652,11 @@ internal static class OverlayTests
             Equal(0, store.List().Length);
 
             SettingsStore.Error = new System.Xml.XmlException();
-            string unknownIdentity = "Nova, recuerda que no mostrar con identidad desconocida";
-            Submit(w, unknownIdentity);
-            Equal(true, VisibleText(w, "No se pudo leer la configuración. Revisa el archivo de configuración y vuelve a intentarlo."));
-            Equal(false, VisibleText(w, unknownIdentity));
+            Submit(w, "Vega, recuerda que " + exact);
+            Equal(true, VisibleText(w, exact));
             AssertCommandPrivate(w, null);
+            FindButton(w, "No guardar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(0, accesses);
             Submit(w, "recuerda que " + exact);
             Equal(true, VisibleText(w, exact));
             FindButton(w, "Guardar recuerdo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

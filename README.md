@@ -22,6 +22,8 @@ Start Magnitude or Ollama and download a local chat model. Vega does not install
 
 Type `Vega, recuerda que prefiero ejemplos en C#` and press **Enter**. Review the proposed text and choose **Guardar recuerdo** or **No guardar**. The command works without a configured model and is not sent to chat or added to chat history. You can also use your configured assistant name or start with `recuerda que`. Do not store passwords or credentials.
 
+If Vega cannot read its settings, text that is not recognized as a memory command stays in the input field. Vega shows the error without repeating the draft or sending it to the model. Recognized memory commands still work locally.
+
 Right-click the Vega tray icon and choose **Recuerdos…** to view, edit or delete individual memories. Select **Editar** then **Guardar** to change one, or **Eliminar…** and confirm to remove it. This window does not send anything to a model. Vega keeps up to 32 entries of 500 UTF-16 units each, separately from chat history, in `%LOCALAPPDATA%\Vega\memories.sqlite3`. Windows DPAPI protects the text for your Windows user, not from other software running as you. Deleting a memory does not remove copies in previous replies or backups.
 
 **Configuración… → Usar recuerdos** is independent of **Guardar historial** and off by default. When enabled, each question includes all saved personal memories as context for the selected local model, including in new conversations and after engine changes. Only enable it with a trusted engine. Turning it off stops adding the memory list, but does not erase facts already quoted in a conversation or logged by an engine.
