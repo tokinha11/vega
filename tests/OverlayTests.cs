@@ -733,7 +733,7 @@ namespace Vega
     {
         public ChatProvider Provider;
         public string AssistantName, ResponseStyle, MagnitudeModelId, OllamaModelId;
-        public bool SaveHistory;
+        public bool SaveHistory, UseMemories;
         public string ModelId
         {
             get { return Provider == ChatProvider.Ollama ? OllamaModelId : MagnitudeModelId; }
@@ -742,10 +742,10 @@ namespace Vega
         public string SystemPrompt { get { return "Eres " + AssistantName + ".\nEstilo de respuesta: " + ResponseStyle; } }
 
         public ChatSettings(string name, string style, ChatProvider provider, string magnitude, string ollama,
-            bool saveHistory = false)
+            bool saveHistory = false, bool useMemories = false)
         {
             AssistantName = name; ResponseStyle = style; Provider = provider;
-            MagnitudeModelId = magnitude; OllamaModelId = ollama; SaveHistory = saveHistory;
+            MagnitudeModelId = magnitude; OllamaModelId = ollama; SaveHistory = saveHistory; UseMemories = useMemories;
         }
     }
 

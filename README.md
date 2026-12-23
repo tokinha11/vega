@@ -18,6 +18,10 @@ Start Magnitude or Ollama and download a local chat model. Vega does not install
 - Type a question and press **Enter**. Vega sends your configured identity, recent completed turns, and your new question to the selected local engine. Answers stream into the overlay. Voice input is not supported.
 - Press **Esc** to cancel and hide Vega without losing completed turns. Right-click the tray icon and choose **Nueva conversación** to clear the conversation and draft, or **Salir de Vega** to exit.
 
+### Personal memories
+
+**Configuración… → Usar recuerdos** is independent of **Guardar historial** and off by default. When enabled, each question includes all saved personal memories as context for the selected local model, including in new conversations and after engine changes. Only enable it with a trusted engine. Turning it off stops adding the memory list, but does not erase facts already quoted in a conversation or logged by an engine.
+
 ### Conversation memory
 
 **Guardar historial** in **Configuración…** is off by default, including when upgrading. Enable it and choose **Guardar** to opt into local storage of future completed exchanges. Turning it off stops future saves without deleting saved conversations.

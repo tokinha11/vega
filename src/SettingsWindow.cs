@@ -25,6 +25,7 @@ namespace Vega
         private readonly TextBox magnitude;
         private readonly TextBox ollama;
         private readonly CheckBox saveHistory;
+        private readonly CheckBox useMemories;
 
         public event Action<ChatSettings, ChatSettings> Saved;
 
@@ -110,6 +111,17 @@ namespace Vega
             history.Children.Add(saveHistory);
             history.Children.Add(Text(historyHelp, 12, Muted));
 
+            var memories = AddSection(form, "Recuerdos personales");
+            const string memoriesHelp = "Comparte todos tus recuerdos guardados con el motor local seleccionado en cada pregunta, "
+                + "incluso si cambias de motor o empiezas una conversación nueva.";
+            useMemories = new CheckBox { Content = "_Usar recuerdos", IsChecked = settings.UseMemories,
+                Foreground = Ink, MinHeight = 32, Margin = new Thickness(0, 4, 0, 0),
+                VerticalContentAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(useMemories, "Usar recuerdos");
+            AutomationProperties.SetHelpText(useMemories, memoriesHelp);
+            memories.Children.Add(useMemories);
+            memories.Children.Add(Text(memoriesHelp, 12, Muted));
+
             var footer = new StackPanel { Margin = new Thickness(22, 0, 22, 12) };
             footer.Children.Add(Text("Los cambios solo se aplican al guardar.", 12, Muted));
             var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
@@ -141,7 +153,7 @@ namespace Vega
             try
             {
                 saved = new ChatSettings(name.Text, style.Text, (ChatProvider)provider.SelectedItem,
-                    magnitude.Text, ollama.Text, saveHistory.IsChecked == true);
+                    magnitude.Text, ollama.Text, saveHistory.IsChecked == true, useMemories.IsChecked == true);
                 store.Save(saved);
             }
             catch (Exception error)

@@ -12,10 +12,12 @@ internal static class SettingsTests
         failed += Run("existing settings without a history preference stay off", delegate { ExistingSettings(path, ""); });
         failed += Run("invalid history preference stays off", delegate { ExistingSettings(path, "<saveHistory>yes</saveHistory>"); });
         failed += Run("history opt-in and opt-out survive reopening", delegate { SaveHistory(path); });
+        failed += Run("legacy and invalid memories preferences stay off", delegate { InvalidMemories(path); });
+        failed += Run("memories opt-in is independent and survives engine changes", delegate { UseMemories(path); });
         failed += Run("identity and model IDs round-trip for both engines", delegate { RoundTrip(path); });
         failed += Run("selected engine can have no model", delegate { NoModel(path); });
         failed += Run("system prompt uses the configured name and style", SystemPrompt);
-        Console.WriteLine("{0} passed, {1} failed", 7 - failed, failed);
+        Console.WriteLine("{0} passed, {1} failed", 9 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -29,6 +31,8 @@ internal static class SettingsTests
         Equal("", settings.OllamaModelId);
         Equal("", settings.ModelId);
         Equal(false, settings.SaveHistory);
+        Equal(false, settings.UseMemories);
+        Equal(false, File.Exists(path));
     }
 
     private static void ExistingSettings(string path, string historyElement)
@@ -58,6 +62,43 @@ internal static class SettingsTests
         loaded = new SettingsStore(path).Load();
         Equal(false, loaded.SaveHistory);
         AssertSaved(loaded, "Ío", "Breve", ChatProvider.Ollama, "Org/Model", "model:tag", "model:tag");
+    }
+
+    private static void InvalidMemories(string path)
+    {
+        foreach (var element in new[] { "", "<useMemories>yes</useMemories>",
+            "<useMemories><value>true</value></useMemories>" })
+        {
+            var xml = "<settings><provider>Ollama</provider><saveHistory>true</saveHistory>" + element + "</settings>";
+            File.WriteAllText(path, xml);
+            var loaded = new SettingsStore(path).Load();
+            Equal(false, loaded.UseMemories);
+            Equal(true, loaded.SaveHistory);
+            Equal(xml, File.ReadAllText(path));
+        }
+    }
+
+    private static void UseMemories(string path)
+    {
+        var store = new SettingsStore(path);
+        store.Save(new ChatSettings("Ío", "Breve", ChatProvider.Magnitude, "local", "model:tag", false, true));
+        var loaded = store.Load();
+        Equal(true, loaded.UseMemories);
+        Equal(false, loaded.SaveHistory);
+        AssertSaved(loaded, "Ío", "Breve", ChatProvider.Magnitude, "local", "model:tag", "local");
+
+        store.Save(new ChatSettings(loaded.AssistantName, loaded.ResponseStyle, ChatProvider.Ollama,
+            loaded.MagnitudeModelId, loaded.OllamaModelId, loaded.SaveHistory, loaded.UseMemories));
+        loaded = store.Load();
+        Equal(true, loaded.UseMemories);
+        Equal(false, loaded.SaveHistory);
+        AssertSaved(loaded, "Ío", "Breve", ChatProvider.Ollama, "local", "model:tag", "model:tag");
+
+        store.Save(new ChatSettings(loaded.AssistantName, loaded.ResponseStyle, loaded.Provider,
+            loaded.MagnitudeModelId, loaded.OllamaModelId, true, false));
+        loaded = store.Load();
+        Equal(false, loaded.UseMemories);
+        Equal(true, loaded.SaveHistory);
     }
 
     private static void RoundTrip(string path)

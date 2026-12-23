@@ -1,0 +1,15 @@
+# Vega Memory · Phase 3
+Branch: feat/personal-memories. Base: af46508 (phase 2 local only).
+## Specs
+S1 «Recuerdos personales explícitos y gestión de recuerdos.» «toda esta informacion de memoria debería permanacer en local si es posible, para no compartir datos personales.»
+S2 «Vega, recuerda que…» «Confirmar cada recuerdo (recomendado)» «Vega te muestra el texto antes de guardarlo. La orden se procesa localmente y no se envía al modelo.»
+S3 «Al activar «Usar recuerdos» en Configuración» «Desactivado por defecto. Al activarlo, el motor local recibe los recuerdos en las consultas, incluso en hilos nuevos.»
+## Tasks
+T1 S1 · worker · protected store and management · pending
+T2 S3 · worker · opt-in preference and transport · pending
+T3 S1-S3 · worker · confirm locally and integrate · pending
+## Log
+L1 Bien, publicamos esta rama y continuamos con la fase 3
+L2 Confirmar cada recuerdo (recomendado)
+L3 Al activar «Usar recuerdos» en Configuración
+L4 Phase 2 publication blocked by review-f4c24fe4171f49ef, native_stop_required. Keep phase 3 separate.
