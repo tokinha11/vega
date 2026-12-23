@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using Vega;
 
@@ -7,13 +9,21 @@ internal static class HistoryTests
 {
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--spill")
+        {
+            LeaveHotJournal(args[1]);
+            return 1;
+        }
+
         string root = args[0];
         int failed = Run("missing history stays absent", delegate { Absent(root); })
             + Run("reopen, activity order, complete pairs and no pruning", delegate { RoundTrip(root); })
             + Run("private fields never appear as plaintext on disk", delegate { PrivateFields(root); })
             + Run("deletion affects one thread and stale append cannot recreate it", delegate { Delete(root); })
-            + Run("failure is reported and leaves stored history unchanged", delegate { Failure(root); });
-        Console.WriteLine("{0} passed, {1} failed", 5 - failed, failed);
+            + Run("failure is reported and leaves stored history unchanged", delegate { Failure(root); })
+            + Run("list recovers a hot journal without a new save", delegate { Recover(root, true); })
+            + Run("thread read recovers a hot journal without a new save", delegate { Recover(root, false); });
+        Console.WriteLine("{0} passed, {1} failed", 7 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -132,6 +142,53 @@ internal static class HistoryTests
         var thread = store.ReadThread(id);
         Equal(1, thread.Turns.Length);
         Equal(Tuple.Create("keep", "keep answer"), thread.Turns[0]);
+    }
+
+    private static void Recover(string root, bool listFirst)
+    {
+        string path = Path.Combine(root, listFirst ? "recover-list.sqlite3" : "recover-thread.sqlite3");
+        var store = new HistoryStore(path);
+        Guid id = store.CreateThread(ChatProvider.Ollama, "owner", "committed question", "committed answer");
+        var before = store.ListThreads()[0];
+        var start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--spill \"" + path + "\"");
+        start.UseShellExecute = false;
+        using (var child = Process.Start(start))
+        {
+            child.WaitForExit();
+            Equal(0, child.ExitCode);
+        }
+
+        string journal = path + "-journal";
+        // A synced rollback header distinguishes a hot journal from a merely created journal.
+        Equal("D9-D5-05-F9-20-A1-63-D7", BitConverter.ToString(File.ReadAllBytes(journal), 0, 8));
+        store = new HistoryStore(path);
+        if (listFirst)
+        {
+            var list = store.ListThreads();
+            Equal(1, list.Length);
+            Equal(id, list[0].Id);
+            Equal(before.UpdatedUtc, list[0].UpdatedUtc);
+            Equal("committed question", list[0].FirstQuestion);
+            Equal(false, File.Exists(journal));
+        }
+        var thread = store.ReadThread(id);
+        Equal(ChatProvider.Ollama, thread.Provider);
+        Equal("owner", thread.ModelId);
+        Equal(1, thread.Turns.Length);
+        Equal(Tuple.Create("committed question", "committed answer"), thread.Turns[0]);
+        Equal(false, File.Exists(journal));
+    }
+
+    private static void LeaveHotJournal(string path)
+    {
+        using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+        {
+            db.Execute("PRAGMA cache_size = 1");
+            db.Execute("BEGIN IMMEDIATE");
+            db.Execute("UPDATE turns SET question = zeroblob(131072), answer = zeroblob(131072)");
+            // Exit the child without unwinding the connection or committing its spilled changes.
+            Environment.Exit(0);
+        }
     }
 
     private static int Run(string name, Action test)

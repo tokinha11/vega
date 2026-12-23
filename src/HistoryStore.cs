@@ -56,7 +56,8 @@ namespace Vega
         {
             if (!Exists()) return new HistoryThreadSummary[0];
             var threads = new List<HistoryThreadSummary>();
-            using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadOnly))
+            // SQLite needs write access to recover a hot journal even for a SELECT.
+            using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
             using (var query = db.Prepare(
                 "SELECT t.id, t.updated, first.question FROM threads t JOIN turns first ON first.id = " +
                 "(SELECT id FROM turns WHERE thread_id = t.id ORDER BY id LIMIT 1) ORDER BY t.last_turn DESC"))
@@ -71,7 +72,7 @@ namespace Vega
         public HistoryThread ReadThread(Guid id)
         {
             if (!Exists()) return null;
-            using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadOnly))
+            using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
             using (var query = db.Prepare(
                 "SELECT t.provider, t.model, p.question, p.answer FROM threads t JOIN turns p ON p.thread_id = t.id " +
                 "WHERE t.id = ?1 ORDER BY p.id"))
