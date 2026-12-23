@@ -1,6 +1,8 @@
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security;
+using System.Security.Cryptography;
 using System.Speech.Synthesis;
 using System.Threading;
 using System.Windows;
@@ -13,6 +15,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Xml;
+using IOException = System.IO.IOException;
 
 namespace Vega
 {
@@ -52,13 +55,19 @@ namespace Vega
         private readonly TextBlock notice = Text("", 14, Ink);
         private readonly LocalChat chat = new LocalChat();
         private readonly Conversation conversation = new Conversation();
+        private HistoryStore historyStore;
+        private Guid? activeThread;
+        private bool savePendingTurn;
         private ChatSettings lastChatSettings;
         private CancellationTokenSource request;
         private SpeechSynthesizer speech;
         private bool arriving;
 
-        public Overlay()
+        public Overlay() : this(null) { }
+
+        internal Overlay(HistoryStore historyStore)
         {
+            this.historyStore = historyStore;
             Title = "Vega";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -221,17 +230,71 @@ namespace Vega
         {
             if (EngineChanged(previous, saved) || EngineChanged(lastChatSettings, saved))
                 NewConversation();
+            if (!saved.SaveHistory && (WasSaving(previous) || WasSaving(lastChatSettings))) DetachHistory();
             lastChatSettings = saved;
+        }
+
+        internal HistoryStore History
+        {
+            get { return historyStore ?? (historyStore = HistoryStore.ForCurrentUser()); }
+        }
+
+        internal string ResumeThread(Guid id)
+        {
+            var thread = History.ReadThread(id);
+            if (thread == null) return "Este hilo ya no está en el historial.";
+            var settings = ReadSettings();
+            if (settings == null)
+                return "No se pudo leer la configuración. Revísala y vuelve a intentar retomar el hilo.";
+            if (!SameEngine(thread.Provider, thread.ModelId, settings))
+                return "Para retomar este hilo, selecciona " + thread.Provider + " y el modelo «" + thread.ModelId +
+                    "» en «Configuración…», guarda los cambios y vuelve a intentarlo.";
+
+            NewConversation();
+            foreach (var turn in thread.Turns) conversation.Add(turn.Item1, turn.Item2);
+            lastChatSettings = settings;
+            activeThread = id;
+            return null;
+        }
+
+        internal bool DeleteThread(Guid id)
+        {
+            bool deleted = History.DeleteThread(id);
+            if (activeThread == id) NewConversation();
+            return deleted;
+        }
+
+        internal static bool IsHistoryError(Exception error)
+        {
+            return error is IOException || error is UnauthorizedAccessException || error is SecurityException ||
+                error is CryptographicException || error is ArgumentException ||
+                error is DllNotFoundException || error is EntryPointNotFoundException;
         }
 
         private static bool EngineChanged(ChatSettings previous, ChatSettings current)
         {
-            return previous != null && (previous.Provider != current.Provider ||
-                !string.Equals(previous.ModelId, current.ModelId, StringComparison.Ordinal));
+            return previous != null && !SameEngine(previous.Provider, previous.ModelId, current);
+        }
+
+        private static bool SameEngine(ChatProvider provider, string modelId, ChatSettings settings)
+        {
+            return provider == settings.Provider && string.Equals(modelId, settings.ModelId, StringComparison.Ordinal);
+        }
+
+        private static bool WasSaving(ChatSettings settings)
+        {
+            return settings != null && settings.SaveHistory;
+        }
+
+        private void DetachHistory()
+        {
+            activeThread = null;
+            savePendingTurn = false;
         }
 
         private void ClearConversation()
         {
+            DetachHistory();
             conversation.Clear();
             lastChatSettings = null;
             // Do not let Undo bring a draft from the previous conversation back.
@@ -335,19 +398,25 @@ namespace Vega
             else Search(text);
         }
 
+        private static ChatSettings ReadSettings()
+        {
+            try { return SettingsStore.ForCurrentUser().Load(); }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException || error is XmlException ||
+                    error is SecurityException)) throw;
+                return null;
+            }
+        }
+
         private async void Search(string text)
         {
             Stop();
-            ChatSettings settings = null;
-            try { settings = SettingsStore.ForCurrentUser().Load(); }
-            catch (Exception error)
-            {
-                if (!(error is System.IO.IOException || error is UnauthorizedAccessException || error is XmlException ||
-                    error is System.Security.SecurityException)) throw;
-            }
+            var settings = ReadSettings();
             if (settings != null)
             {
                 if (EngineChanged(lastChatSettings, settings)) ClearConversation();
+                if (!settings.SaveHistory && WasSaving(lastChatSettings)) DetachHistory();
                 lastChatSettings = settings;
             }
 
@@ -372,6 +441,7 @@ namespace Vega
             using (var pending = new CancellationTokenSource())
             {
                 request = pending;
+                savePendingTurn = settings.SaveHistory;
                 SetState("thinking", "Generando respuesta…");
                 string failure = null;
                 try
@@ -396,8 +466,12 @@ namespace Vega
                 {
                     if (!IsVisible || !ReferenceEquals(request, pending)) return;
                     request = null;
+                    bool shouldSave = savePendingTurn;
+                    savePendingTurn = false;
                     if (failure != null) { ShowIssue(failure); return; }
-                    conversation.Add(text, transcript.Text);
+                    string reply = transcript.Text;
+                    conversation.Add(text, reply);
+                    if (shouldSave) SaveTurn(settings, text, reply);
                     replay.Visibility = Visibility.Visible;
                     Place(null);
                     Speak();
@@ -405,12 +479,48 @@ namespace Vega
             }
         }
 
+        private void SaveTurn(ChatSettings submitted, string question, string reply)
+        {
+            var current = ReadSettings();
+            if (current == null)
+            {
+                ShowNotice("No se guardó este intercambio: no se pudo leer la configuración.");
+                return;
+            }
+            if (!current.SaveHistory) { DetachHistory(); return; }
+            if (EngineChanged(submitted, current))
+            {
+                ShowNotice("No se guardó este intercambio porque cambió el motor o el modelo activo.");
+                return;
+            }
+            try
+            {
+                if (!activeThread.HasValue)
+                    activeThread = History.CreateThread(submitted.Provider, submitted.ModelId, question, reply);
+                else if (!History.AppendTurn(activeThread.Value, question, reply))
+                {
+                    DetachHistory();
+                    ShowNotice("No se guardó este intercambio: el hilo ya no está en el historial.");
+                }
+            }
+            catch (Exception error)
+            {
+                if (!IsHistoryError(error)) throw;
+                ShowNotice("No se pudo guardar este intercambio. La respuesta sigue disponible aquí. Revisa el acceso a la carpeta de Vega.");
+            }
+        }
+
         private void ShowIssue(string message)
+        {
+            ShowNotice(message);
+            SetState("ready", "No se pudo responder");
+        }
+
+        private void ShowNotice(string message)
         {
             notice.Text = message;
             notice.Visibility = Visibility.Visible;
             answerBody.ScrollToEnd();
-            SetState("ready", "No se pudo responder");
         }
 
         private void SetState(string name, string label)
@@ -436,6 +546,7 @@ namespace Vega
         {
             var previous = request;
             request = null;
+            savePendingTurn = false;
             if (previous != null) previous.Cancel();
             ReleaseVoice();
         }

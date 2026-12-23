@@ -6,7 +6,7 @@ S2 «Al activar «Guardar historial» (recomendado)» «Por defecto solo usa RAM
 S3 «Abrir un hilo vacío y permitir retomar otro (recomendado)» «Puedes consultar el historial y elegir un hilo. Nada anterior se envía al modelo automáticamente.»
 S4 «Hasta que las borre manualmente» «Mantiene los hilos hasta que decidas eliminarlos desde el historial.»
 ## Tasks
-T1 S1,S4 · worker · protected per-user store · pending
+T1 S1,S4 · worker · protected per-user store · 3d17463 (547 lines), 707754a (66 lines). RED 1/5 then 5/7 → GREEN 7/7 incl. crash recovery. Independent deletion and DPAPI probes passed; review approved.
 T2 S2 · worker · opt-in preference · 3f54457 (91 lines). RED missing setting → GREEN 7/7, build and 390×510 render passed.
 T3 S1-S4 · worker · connect thread history, browse, resume and delete · pending
 ## Log

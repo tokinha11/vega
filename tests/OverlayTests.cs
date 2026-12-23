@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Speech.Synthesis;
 using System.Threading;
@@ -13,12 +14,17 @@ using Vega;
 
 internal static class OverlayTests
 {
+    private static string scratch;
+
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        scratch = args[0];
         var tests = new Action[] { StreamAndDismiss, StopAndReplace, SpeakAndReplay, BlankModel, SettingsError,
             ProviderError, StreamingControlsFit, CompletedControlsFit, KeepsOnlySuccessfulTurns, BoundsHistory,
-            NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears };
+            NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears,
+            SavesOnlyOptedInCompletions, OptOutInvalidatesPendingSave, NewConversationDetachesSavedThread,
+            BrowseAndResumeExplicitly, DeleteClearsOnlyActiveThread, MissingThreadIsNotRecreated, SaveFailureKeepsChatUsable };
         int passed = 0;
         foreach (Action test in tests)
         {
@@ -337,6 +343,236 @@ internal static class OverlayTests
         });
     }
 
+    private static void SavesOnlyOptedInCompletions()
+    {
+        string path = Path.Combine(scratch, "opt-in", "history.sqlite3");
+        var store = new HistoryStore(path);
+        WithOverlay(w =>
+        {
+            Submit(w, "solo memoria");
+            Complete(w, "respuesta privada");
+            Equal(false, Directory.Exists(Path.GetDirectoryName(path)));
+            Submit(w, "iniciada sin permiso");
+            SetHistory(w, true);
+            Complete(w, "tampoco guardar");
+            Equal(false, Directory.Exists(Path.GetDirectoryName(path)));
+            Submit(w, "fallida");
+            LocalChat.Delta("parte no guardada");
+            LocalChat.Completion.SetException(new InvalidOperationException("Error esperado"));
+            Wait(() => VisibleText(w, "Error esperado"));
+            Equal(false, Directory.Exists(Path.GetDirectoryName(path)));
+            Submit(w, "primera guardada");
+            History("solo memoria", "respuesta privada", "iniciada sin permiso", "tampoco guardar");
+            Complete(w, "respuesta completa");
+            var id = store.ListThreads().Single().Id;
+            w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Equal(false, w.IsVisible);
+            w.InvokeFrom(new Point(0, 0));
+            Submit(w, "segunda guardada");
+            Complete(w, "sigue");
+            var row = store.ListThreads().Single();
+            Equal(id, row.Id);
+            Equal("primera guardada", row.FirstQuestion);
+            var thread = store.ReadThread(id);
+            Equal(ChatProvider.Ollama, thread.Provider);
+            Equal("local:small", thread.ModelId);
+            Equal("primera guardada=respuesta completa|segunda guardada=sigue", SavedTurns(thread));
+        }, store);
+    }
+
+    private static void OptOutInvalidatesPendingSave()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "opt-out", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "guardada");
+            Complete(w, "una");
+            var id = store.ListThreads().Single().Id;
+            Submit(w, "pendiente");
+            SetHistory(w, false);
+            SetHistory(w, true);
+            Complete(w, "solo memoria");
+            Equal(id, store.ListThreads().Single().Id);
+            Equal("guardada=una", SavedTurns(store.ReadThread(id)));
+            Submit(w, "nueva al volver a activar");
+            History("guardada", "una", "pendiente", "solo memoria");
+            Complete(w, "dos");
+            Equal(2, store.ListThreads().Length);
+            Equal("nueva al volver a activar=dos", SavedTurns(store.ReadThread(store.ListThreads()[0].Id)));
+            Equal("guardada=una", SavedTurns(store.ReadThread(id)));
+        }, store);
+    }
+
+    private static void NewConversationDetachesSavedThread()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "detach", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "anterior");
+            Complete(w, "una");
+            var id = store.ListThreads().Single().Id;
+            Submit(w, "pendiente");
+            var previous = LocalChat.Completion;
+            var token = LocalChat.Token;
+            w.NewConversation();
+            Equal(true, token.IsCancellationRequested);
+            w.InvokeFrom(new Point(0, 0));
+            previous.SetResult(true);
+            Submit(w, "separada");
+            History();
+            Complete(w, "dos");
+            Equal(2, store.ListThreads().Length);
+            Equal("anterior=una", SavedTurns(store.ReadThread(id)));
+            Equal("separada=dos", SavedTurns(store.ReadThread(store.ListThreads()[0].Id)));
+        }, store);
+    }
+
+    private static void BrowseAndResumeExplicitly()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "resume", "history.sqlite3"));
+        var id = store.CreateThread(ChatProvider.Ollama, "local:small", "Primera pregunta", new string('x', 15980));
+        for (int i = 1; i < 10; i++) store.AppendTurn(id, "P" + i, "R" + i);
+        var otherEngine = store.CreateThread(ChatProvider.Magnitude, "local:small", "otro motor", "no usar");
+        var otherModel = store.CreateThread(ChatProvider.Ollama, "LOCAL:small", "otro modelo", "no usar");
+        WithOverlay(w =>
+        {
+            Equal(null, LocalChat.Question);
+            Submit(w, "sin restauración automática");
+            History();
+            var pending = LocalChat.Token;
+            var completion = LocalChat.Completion;
+            Equal("Para retomar este hilo, selecciona Ollama y el modelo «LOCAL:small» en «Configuración…», guarda los cambios y vuelve a intentarlo.",
+                w.ResumeThread(otherModel));
+            Equal(false, pending.IsCancellationRequested);
+            Equal(true, w.IsVisible);
+            Equal(3, store.ListThreads().Length);
+
+            var window = new HistoryWindow(w);
+            try
+            {
+                window.Show();
+                var list = Controls(window).OfType<ListBox>().Single();
+                var resume = Controls(window).OfType<Button>().Single(b => (string)b.Content == "_Retomar");
+                list.SelectedItem = list.Items.Cast<ListBoxItem>().Single(item => (Guid)item.Tag == otherEngine);
+                resume.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Equal(true, VisibleText(window, "Para retomar este hilo, selecciona Magnitude y el modelo «local:small» en «Configuración…», guarda los cambios y vuelve a intentarlo."));
+                var row = store.ListThreads().Single(t => t.Id == id);
+                list.SelectedItem = list.Items.Cast<ListBoxItem>().Single(item => (Guid)item.Tag == id);
+                Equal(row.UpdatedUtc.ToLocalTime().ToString("g") + " · Primera pregunta",
+                    AutomationProperties.GetName((ListBoxItem)list.SelectedItem));
+                var detail = Controls(window).OfType<TextBox>().Single();
+                Equal(true, detail.IsReadOnly);
+                Equal(true, detail.Text.Contains("Primera pregunta" + Environment.NewLine + "Respuesta" + Environment.NewLine + new string('x', 15980)));
+                Equal(true, detail.Text.Contains("P9" + Environment.NewLine + "Respuesta" + Environment.NewLine + "R9"));
+                Equal(false, pending.IsCancellationRequested);
+                resume.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Equal(true, VisibleText(window, "Hilo retomado. La próxima pregunta a Vega usará su contexto reciente."));
+                Equal(true, pending.IsCancellationRequested);
+                Equal("sin restauración automática", LocalChat.Question);
+                Equal(10, store.ReadThread(id).Turns.Length);
+            }
+            finally { window.Close(); }
+            completion.SetResult(true);
+            w.InvokeFrom(new Point(0, 0));
+            Submit(w, "consulta explícita");
+            History(Enumerable.Range(2, 8).SelectMany(i => new[] { "P" + i, "R" + i }).ToArray());
+            Complete(w, "solo memoria");
+            Equal(10, store.ReadThread(id).Turns.Length);
+            SetHistory(w, true);
+            Submit(w, "continúa el hilo");
+            Complete(w, "ahora guardada");
+            Equal(3, store.ListThreads().Length);
+            Equal(11, store.ReadThread(id).Turns.Length);
+            Equal("continúa el hilo", store.ReadThread(id).Turns.Last().Item1);
+        }, store);
+    }
+
+    private static void DeleteClearsOnlyActiveThread()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "delete", "history.sqlite3"));
+        var active = store.CreateThread(ChatProvider.Ollama, "local:small", "activa", "una");
+        var other = store.CreateThread(ChatProvider.Ollama, "local:small", "otra", "dos");
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Equal(null, w.ResumeThread(active));
+            w.InvokeFrom(new Point(0, 0));
+            Submit(w, "pendiente");
+            History("activa", "una");
+            var token = LocalChat.Token;
+            var delta = LocalChat.Delta;
+            var completion = LocalChat.Completion;
+            Equal(true, w.DeleteThread(other));
+            Equal(false, token.IsCancellationRequested);
+            Equal(null, store.ReadThread(other));
+            Equal(true, w.DeleteThread(active));
+            Equal(true, token.IsCancellationRequested);
+            Equal(false, w.IsVisible);
+            w.InvokeFrom(new Point(0, 0));
+            delta("atrasada");
+            completion.SetResult(true);
+            Drain();
+            Equal(false, VisibleText(w, "atrasada"));
+            Equal(0, store.ListThreads().Length);
+            Submit(w, "nueva");
+            History();
+            Complete(w, "separada");
+            Equal(null, store.ReadThread(active));
+            Equal("nueva=separada", SavedTurns(store.ReadThread(store.ListThreads().Single().Id)));
+        }, store);
+    }
+
+    private static void MissingThreadIsNotRecreated()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "missing", "history.sqlite3"));
+        var id = store.CreateThread(ChatProvider.Ollama, "local:small", "activa", "una");
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Equal(null, w.ResumeThread(id));
+            w.InvokeFrom(new Point(0, 0));
+            Submit(w, "pendiente");
+            store.DeleteThread(id);
+            Complete(w, "no recrear");
+            Equal(true, VisibleText(w, "No se guardó este intercambio: el hilo ya no está en el historial."));
+            Equal(0, store.ListThreads().Length);
+        }, store);
+    }
+
+    private static void SaveFailureKeepsChatUsable()
+    {
+        string path = Path.Combine(scratch, "blocked.sqlite3");
+        File.WriteAllText(path, "No es SQLite");
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "pregunta");
+            Complete(w, "respuesta válida");
+            Equal(true, VisibleText(w, "No se pudo guardar este intercambio. La respuesta sigue disponible aquí. Revisa el acceso a la carpeta de Vega."));
+            Equal(true, VisibleText(w, "respuesta válida"));
+            Equal("No es SQLite", File.ReadAllText(path));
+            Submit(w, "sigue en memoria");
+            History("pregunta", "respuesta válida");
+        }, new HistoryStore(path));
+    }
+
+    private static string SavedTurns(HistoryThread thread)
+    {
+        return string.Join("|", thread.Turns.Select(turn => turn.Item1 + "=" + turn.Item2));
+    }
+
+    private static void SetHistory(Overlay w, bool saveHistory)
+    {
+        var previous = SettingsStore.Current;
+        var saved = new ChatSettings(previous.AssistantName, previous.ResponseStyle, previous.Provider,
+            previous.MagnitudeModelId, previous.OllamaModelId, saveHistory);
+        SettingsStore.Current = saved;
+        w.SettingsSaved(previous, saved);
+    }
+
     private static void Complete(Overlay w, params string[] deltas)
     {
         foreach (string delta in deltas) LocalChat.Delta(delta);
@@ -374,13 +610,13 @@ internal static class OverlayTests
             throw new Exception("Controls outside window " + rendered + ": " + string.Join("; ", clipped));
     }
 
-    private static void WithOverlay(Action<Overlay> test)
+    private static void WithOverlay(Action<Overlay> test, HistoryStore historyStore = null)
     {
         LocalChat.Question = null;
         LocalChat.Completion = null;
         SettingsStore.Error = null;
         SettingsStore.Current = new ChatSettings("Nova", "Breve", ChatProvider.Ollama, "magnitude:small", "local:small");
-        var w = new Overlay();
+        var w = new Overlay(historyStore ?? new HistoryStore(Path.Combine(scratch, "unused", "history.sqlite3")));
         try { w.InvokeFrom(new Point(0, 0)); test(w); }
         finally
         {
@@ -402,7 +638,7 @@ internal static class OverlayTests
         return Controls(w).OfType<Button>().Single(b => b.IsVisible && AutomationProperties.GetName(b) == name);
     }
 
-    private static bool VisibleText(Overlay w, string expected)
+    private static bool VisibleText(Window w, string expected)
     {
         return Controls(w).OfType<TextBlock>().Any(t => t.IsVisible && t.Text == expected);
     }
@@ -450,6 +686,7 @@ namespace Vega
     {
         public ChatProvider Provider;
         public string AssistantName, ResponseStyle, MagnitudeModelId, OllamaModelId;
+        public bool SaveHistory;
         public string ModelId
         {
             get { return Provider == ChatProvider.Ollama ? OllamaModelId : MagnitudeModelId; }
@@ -457,10 +694,11 @@ namespace Vega
         }
         public string SystemPrompt { get { return "Eres " + AssistantName + ".\nEstilo de respuesta: " + ResponseStyle; } }
 
-        public ChatSettings(string name, string style, ChatProvider provider, string magnitude, string ollama)
+        public ChatSettings(string name, string style, ChatProvider provider, string magnitude, string ollama,
+            bool saveHistory = false)
         {
             AssistantName = name; ResponseStyle = style; Provider = provider;
-            MagnitudeModelId = magnitude; OllamaModelId = ollama;
+            MagnitudeModelId = magnitude; OllamaModelId = ollama; SaveHistory = saveHistory;
         }
     }
 

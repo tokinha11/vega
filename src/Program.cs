@@ -44,8 +44,10 @@ namespace Vega
             var overlay = new Overlay();
             var handle = new WindowInteropHelper(overlay).EnsureHandle();
             var source = HwndSource.FromHwnd(handle);
+            HistoryWindow history = null;
             // Keyboard activation has no pointer location. Use the primary notification area.
             Action invoke = delegate {
+                if (history != null) history.Close();
                 var work = SystemParameters.WorkArea;
                 overlay.InvokeFrom(new Point(work.Right - 110, work.Bottom + 18));
             };
@@ -64,7 +66,19 @@ namespace Vega
                 SettingsWindow settings = null;
                 menu.Items.Add("Invocar a Vega", null, delegate { invoke(); });
                 menu.Items.Add("Nueva conversación", null, delegate { overlay.NewConversation(); });
+                menu.Items.Add("Historial…", null, delegate {
+                    if (history == null)
+                    {
+                        history = new HistoryWindow(overlay);
+                        history.Closed += delegate { history = null; };
+                        history.Show();
+                    }
+                    else history.RefreshThreads();
+                    if (history.WindowState == WindowState.Minimized) history.WindowState = WindowState.Normal;
+                    history.Activate();
+                });
                 menu.Items.Add("Configuración…", null, delegate {
+                    if (history != null) history.Close();
                     overlay.Dismiss();
                     if (settings == null)
                     {
@@ -80,6 +94,7 @@ namespace Vega
                 menu.Items.Add("Salir de Vega", null, delegate { overlay.Dismiss(); app.Shutdown(); });
                 tray.MouseClick += delegate(object sender, Forms.MouseEventArgs e) {
                     if (e.Button != Forms.MouseButtons.Left) return;
+                    if (history != null) history.Close();
                     var cursor = Forms.Cursor.Position;
                     overlay.InvokeFrom(source.CompositionTarget.TransformFromDevice.Transform(new Point(cursor.X, cursor.Y)));
                 };
