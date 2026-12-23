@@ -5,7 +5,7 @@ S1 «Recuerdos personales explícitos y gestión de recuerdos.» «toda esta inf
 S2 «Vega, recuerda que…» «Confirmar cada recuerdo (recomendado)» «Vega te muestra el texto antes de guardarlo. La orden se procesa localmente y no se envía al modelo.»
 S3 «Al activar «Usar recuerdos» en Configuración» «Desactivado por defecto. Al activarlo, el motor local recibe los recuerdos en las consultas, incluso en hilos nuevos.»
 ## Tasks
-T1 S1 · worker · protected store and management · pending
+T1 S1 · worker · protected store and management · f0b2a8f + d39507b (69e667d..d39507b). 9/9, malformed key recheck passed, review-3f5a4f60f6ffad28 approved.
 T2 S3 · worker · opt-in preference and transport · 69e667d (137 lines). RED missing API → GREEN 9 settings, 17 transport, 22 overlay tests; build passed.
 T3 S1-S3 · worker · confirm locally and integrate · pending
 ## Log
@@ -13,3 +13,4 @@ L1 Bien, publicamos esta rama y continuamos con la fase 3
 L2 Confirmar cada recuerdo (recomendado)
 L3 Al activar «Usar recuerdos» en Configuración
 L4 Phase 2 publication blocked by review-f4c24fe4171f49ef, native_stop_required. Keep phase 3 separate.
+L5 Vale, vamos a solucionar ambas fases antes de continuar con la fase 4

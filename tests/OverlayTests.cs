@@ -25,7 +25,9 @@ internal static class OverlayTests
             NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears,
             SavesOnlyOptedInCompletions, OptOutInvalidatesPendingSave, NewConversationDetachesSavedThread,
             BrowseAndResumeExplicitly, DeleteClearsOnlyActiveThread, DeleteAfterOptOutClearsContext,
-            DeleteAfterReenableClearsContext, MissingThreadIsNotRecreated, SaveFailureKeepsChatUsable };
+            DeleteAfterReenableClearsContext, MissingThreadIsNotRecreated, SaveFailureKeepsChatUsable,
+            MemoryRequiresExplicitConfirmation, MemoryCommandStopsWithoutChangingHistory,
+            UsesFreshOptedInMemories, MemoryFailuresAreVisible };
         int passed = 0;
         foreach (Action test in tests)
         {
@@ -606,6 +608,175 @@ internal static class OverlayTests
         }, new HistoryStore(path));
     }
 
+    private static void MemoryRequiresExplicitConfirmation()
+    {
+        string path = Path.Combine(scratch, "command", "memories.sqlite3");
+        var store = new MemoryStore(path);
+        int accesses = 0;
+        WithOverlay(w =>
+        {
+            SettingsStore.Current.ModelId = "";
+            string exact = new string('x', 493) + "  «sí» ";
+            Submit(w, "  vEgA ,  RECUERDA  QUE:  " + exact);
+            Equal(true, VisibleText(w, exact));
+            Equal(false, FindButton(w, "Guardar recuerdo").IsDefault);
+            AssertControlsFit(w, "Guardar recuerdo", "No guardar");
+            Equal(0, accesses);
+            Equal(false, File.Exists(path));
+            AssertCommandPrivate(w, null);
+            PressEnter(w, "");
+            Equal(false, File.Exists(path));
+            FindButton(w, "No guardar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, VisibleText(w, "No se guardó ningún recuerdo."));
+            Equal(false, VisibleText(w, exact));
+            Equal(0, store.List().Length);
+
+            SettingsStore.Error = new System.Xml.XmlException();
+            string unknownIdentity = "Nova, recuerda que no mostrar con identidad desconocida";
+            Submit(w, unknownIdentity);
+            Equal(true, VisibleText(w, "No se pudo leer la configuración. Revisa el archivo de configuración y vuelve a intentarlo."));
+            Equal(false, VisibleText(w, unknownIdentity));
+            AssertCommandPrivate(w, null);
+            Submit(w, "recuerda que " + exact);
+            Equal(true, VisibleText(w, exact));
+            FindButton(w, "Guardar recuerdo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, VisibleText(w, "Recuerdo guardado en este equipo."));
+            Equal(false, VisibleText(w, exact));
+            Equal(exact, store.List().Single().Text);
+            AssertCommandPrivate(w, null);
+
+            SettingsStore.Error = null;
+            foreach (var invalid in new[] { "recuerda que:  ", "Vega recuerda que " + exact + "x" })
+            {
+                Submit(w, invalid);
+                Equal(true, VisibleText(w, invalid.Length > 500 ?
+                    "El recuerdo no puede superar 500 unidades UTF-16." : "El recuerdo no puede estar vacío."));
+                AssertCommandPrivate(w, null);
+                Equal(exact, store.List().Single().Text);
+            }
+            Submit(w, "Vega: recuerda que no guardar al cerrar");
+            var abandoned = FindButton(w, "Guardar recuerdo");
+            w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            abandoned.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            w.InvokeFrom(new Point(0, 0));
+            Equal(false, VisibleText(w, "no guardar al cerrar"));
+            Equal(1, accesses);
+            Equal(exact, store.List().Single().Text);
+            AssertCommandPrivate(w, null);
+        }, memoryStore: () => { accesses++; return store; });
+    }
+
+    private static void MemoryCommandStopsWithoutChangingHistory()
+    {
+        var history = new HistoryStore(Path.Combine(scratch, "command-history", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SettingsStore.Current.AssistantName = "Nova Azul";
+            SetHistory(w, true);
+            Submit(w, "antes");
+            Complete(w, "respuesta");
+            Submit(w, "en curso");
+            var token = LocalChat.Token;
+            var staleDelta = LocalChat.Delta;
+            var staleCompletion = LocalChat.Completion;
+            PressEnter(w, "nOvA   aZuL: recuerda que texto privado");
+            Equal(true, token.IsCancellationRequested);
+            Equal(true, VisibleText(w, "texto privado"));
+            staleDelta("respuesta atrasada");
+            staleCompletion.SetResult(true);
+            Drain();
+            Equal(false, VisibleText(w, "respuesta atrasada"));
+            FindButton(w, "No guardar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            AssertCommandPrivate(w, "en curso", "respuesta");
+            Equal("antes=respuesta", SavedTurns(history.ReadThread(history.ListThreads().Single().Id)));
+            Submit(w, "después");
+            Equal("Eres Nova Azul.\nEstilo de respuesta: Breve", LocalChat.System);
+            History("antes", "respuesta");
+            Complete(w, "continúa");
+            Equal("antes=respuesta|después=continúa", SavedTurns(history.ReadThread(history.ListThreads().Single().Id)));
+        }, history);
+    }
+
+    private static void UsesFreshOptedInMemories()
+    {
+        var path = Path.Combine(scratch, "fresh", "memories.sqlite3");
+        var store = new MemoryStore(path);
+        var id = store.Add("primero");
+        using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+            db.Execute("INSERT INTO memories(id, text) VALUES (randomblob(16), X'00')");
+        int accesses = 0;
+        WithOverlay(w =>
+        {
+            Submit(w, "recuerda quehaceres");
+            Equal("recuerda quehaceres", LocalChat.Question);
+            Equal(null, LocalChat.PersonalMemories);
+            Equal(0, accesses);
+            Complete(w, "respuesta");
+            SettingsStore.Current.UseMemories = true;
+            Submit(w, "con recuerdos");
+            Equal("primero", LocalChat.PersonalMemories.Single());
+            Equal(true, VisibleText(w, "No se pudieron leer algunos recuerdos personales. Esos recuerdos no se enviaron."));
+            History("recuerda quehaceres", "respuesta");
+            Complete(w, "respuesta contextual");
+            store.Edit(id, "actualizado");
+            w.NewConversation();
+            w.InvokeFrom(new Point(0, 0));
+            Submit(w, "nuevo hilo");
+            Equal("actualizado", LocalChat.PersonalMemories.Single());
+            History();
+            Complete(w, "respuesta nueva");
+            SettingsStore.Current.UseMemories = false;
+            Submit(w, "sin recuerdos");
+            Equal(null, LocalChat.PersonalMemories);
+            Equal(2, accesses);
+        }, memoryStore: () => { accesses++; return store; });
+    }
+
+    private static void MemoryFailuresAreVisible()
+    {
+        string path = Path.Combine(scratch, "broken-memories.sqlite3");
+        File.WriteAllText(path, "No es SQLite");
+        WithOverlay(w =>
+        {
+            Submit(w, "Vega recuerda que no se debe filtrar");
+            FindButton(w, "Guardar recuerdo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, VisibleText(w, "No se pudo guardar el recuerdo. Revisa el acceso o el espacio para recuerdos."));
+            Equal(false, VisibleText(w, "no se debe filtrar"));
+            AssertCommandPrivate(w, null);
+            SettingsStore.Current.UseMemories = true;
+            Submit(w, "consulta");
+            Equal(true, VisibleText(w, "No se pudieron leer los recuerdos personales. Revisa el acceso o desactiva «Usar recuerdos»."));
+            Equal(null, LocalChat.Question);
+            Equal("No es SQLite", File.ReadAllText(path));
+            SettingsStore.Current.UseMemories = false;
+            Submit(w, "consulta sin recuerdos");
+            Equal("consulta sin recuerdos", LocalChat.Question);
+            Equal(null, LocalChat.PersonalMemories);
+        }, memoryStore: () => new MemoryStore(path));
+    }
+
+    private static void AssertCommandPrivate(Overlay w, string previousQuestion, string previousSpeech = null)
+    {
+        var input = Controls(w).OfType<TextBox>().Single();
+        Equal("", input.Text);
+        Equal(false, input.CanUndo);
+        Equal(false, input.CanRedo);
+        Equal(previousQuestion, LocalChat.Question);
+        Equal(previousSpeech, SpeechSynthesizer.Spoken);
+        Equal(false, Controls(w).OfType<Button>().Any(b => b.IsVisible &&
+            AutomationProperties.GetName(b) == "Reproducir de nuevo"));
+    }
+
+    private static void PressEnter(Overlay w, string text)
+    {
+        var input = Controls(w).OfType<TextBox>().Single();
+        input.Text = text;
+        input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Enter)
+            { RoutedEvent = Keyboard.KeyDownEvent });
+        Drain();
+    }
+
     private static string SavedTurns(HistoryThread thread)
     {
         return string.Join("|", thread.Turns.Select(turn => turn.Item1 + "=" + turn.Item2));
@@ -657,13 +828,16 @@ internal static class OverlayTests
             throw new Exception("Controls outside window " + rendered + ": " + string.Join("; ", clipped));
     }
 
-    private static void WithOverlay(Action<Overlay> test, HistoryStore historyStore = null)
+    private static void WithOverlay(Action<Overlay> test, HistoryStore historyStore = null, Func<MemoryStore> memoryStore = null)
     {
         LocalChat.Question = null;
         LocalChat.Completion = null;
+        LocalChat.PersonalMemories = null;
+        SpeechSynthesizer.Spoken = null;
         SettingsStore.Error = null;
         SettingsStore.Current = new ChatSettings("Nova", "Breve", ChatProvider.Ollama, "magnitude:small", "local:small");
-        var w = new Overlay(historyStore ?? new HistoryStore(Path.Combine(scratch, "unused", "history.sqlite3")));
+        historyStore = historyStore ?? new HistoryStore(Path.Combine(scratch, "unused", "history.sqlite3"));
+        var w = new Overlay(historyStore, memoryStore ?? (() => { throw new Exception("Unexpected personal memory store access"); }));
         try { w.InvokeFrom(new Point(0, 0)); test(w); }
         finally
         {
@@ -766,14 +940,17 @@ namespace Vega
     {
         public static string Provider, Model, System, Question;
         public static Tuple<string, string>[] History;
+        public static string[] PersonalMemories;
         public static Action<string> Delta;
         public static CancellationToken Token;
         public static TaskCompletionSource<bool> Completion;
 
         public Task StreamAsync(string provider, string model, string systemMessage, string question,
-            Action<string> onDelta, CancellationToken token, Tuple<string, string>[] history = null)
+            Action<string> onDelta, CancellationToken token, Tuple<string, string>[] history,
+            string[] personalMemories = null)
         {
             History = history ?? new Tuple<string, string>[0];
+            PersonalMemories = personalMemories;
             Provider = provider; Model = model; System = systemMessage; Question = question;
             Delta = onDelta; Token = token;
             Completion = new TaskCompletionSource<bool>();

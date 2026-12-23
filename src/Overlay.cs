@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Cryptography;
@@ -50,9 +51,14 @@ namespace Vega
         private readonly Button close;
         private readonly Border answer;
         private readonly ScrollViewer answerBody;
+        private readonly TextBlock caption = Text("RESPUESTA DE VEGA", 10, BrushOf("#C0D0EA"));
         private readonly TextBlock query = Text("", 15, Ink);
         private readonly TextBlock transcript = Text("", 14, BrushOf("#DCE8F9"));
         private readonly TextBlock notice = Text("", 14, Ink);
+        private readonly StackPanel memoryConfirmation = new StackPanel { Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed };
+        private readonly Button rejectMemory;
+        private readonly Func<MemoryStore> memoryStore;
         private readonly LocalChat chat = new LocalChat();
         private readonly Conversation conversation = new Conversation();
         private HistoryStore historyStore;
@@ -65,9 +71,10 @@ namespace Vega
 
         public Overlay() : this(null) { }
 
-        internal Overlay(HistoryStore historyStore)
+        internal Overlay(HistoryStore historyStore, Func<MemoryStore> memoryStore = null)
         {
             this.historyStore = historyStore;
+            this.memoryStore = memoryStore ?? MemoryStore.ForCurrentUser;
             Title = "Vega";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -114,7 +121,6 @@ namespace Vega
             lower.Children.Add(statusRow);
 
             var body = new StackPanel();
-            var caption = Text("RESPUESTA DE VEGA", 10, BrushOf("#C0D0EA"));
             caption.FontFamily = new FontFamily("Consolas");
             query.FontWeight = FontWeights.SemiBold;
             query.Margin = new Thickness(0, 3, 0, 6);
@@ -138,6 +144,14 @@ namespace Vega
             replay.Click += delegate { Speak(); };
             replay.HorizontalAlignment = HorizontalAlignment.Right;
             card.Children.Add(replay);
+            rejectMemory = MakeMemoryButton("No guardar");
+            rejectMemory.Click += delegate { CompleteMemory(false); };
+            var acceptMemory = MakeMemoryButton("Guardar recuerdo");
+            acceptMemory.Margin = new Thickness(8, 0, 0, 0);
+            acceptMemory.Click += delegate { CompleteMemory(true); };
+            memoryConfirmation.Children.Add(rejectMemory);
+            memoryConfirmation.Children.Add(acceptMemory);
+            card.Children.Add(memoryConfirmation);
             answer = Glass(card, 16, new Thickness(17, 15, 17, 15));
             answer.Margin = new Thickness(0, 0, 0, 12);
             answer.Visibility = Visibility.Collapsed;
@@ -156,7 +170,7 @@ namespace Vega
             prompt.SpellCheck.IsEnabled = false;
             prompt.Template = InputTemplate();
             AutomationProperties.SetName(prompt, "Escribe tu pregunta a Vega");
-            AutomationProperties.SetHelpText(prompt, "Pulsa Enter para enviar la pregunta.");
+            AutomationProperties.SetHelpText(prompt, "Pulsa Enter para enviar la pregunta. Usa «Vega, recuerda que…» para proponer un recuerdo local.");
             prompt.KeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (e.Key != Key.Enter) return;
@@ -297,12 +311,17 @@ namespace Vega
             DetachHistory();
             conversation.Clear();
             lastChatSettings = null;
-            // Do not let Undo bring a draft from the previous conversation back.
+            ClearPrompt();
+            query.Text = notice.Text = "";
+            notice.Visibility = replay.Visibility = Visibility.Collapsed;
+        }
+
+        private void ClearPrompt()
+        {
+            // Clear both the draft and Undo/Redo so private or previous-thread text cannot return.
             prompt.IsUndoEnabled = false;
             prompt.Clear();
             prompt.IsUndoEnabled = true;
-            query.Text = notice.Text = "";
-            notice.Visibility = replay.Visibility = Visibility.Collapsed;
         }
 
         private void KeepWindow(object sender, CancelEventArgs e)
@@ -393,9 +412,68 @@ namespace Vega
 
         private void Submit()
         {
-            var text = prompt.Text.Trim();
-            if (text.Length == 0) Keyboard.Focus(prompt);
-            else Search(text);
+            string text = prompt.Text;
+            if (string.IsNullOrWhiteSpace(text)) { Keyboard.Focus(prompt); return; }
+            var settings = ReadSettings();
+            var identity = settings ?? lastChatSettings;
+            string memory;
+            if (MemoryCommand.TryRead(text, identity == null ? null : identity.AssistantName, out memory))
+                ConfirmMemory(memory);
+            else
+                Search(text.Trim(), settings);
+        }
+
+        private void ConfirmMemory(string text)
+        {
+            ClearPrompt();
+            Stop();
+            if (string.IsNullOrWhiteSpace(text) || text.Length > MemoryStore.MaxTextLength)
+            {
+                BeginAnswer("");
+                SetState("ready", "Recuerdo no guardado");
+                ShowNotice(string.IsNullOrWhiteSpace(text) ? "El recuerdo no puede estar vacío." :
+                    "El recuerdo no puede superar " + MemoryStore.MaxTextLength + " unidades UTF-16.");
+                return;
+            }
+            memoryConfirmation.Visibility = Visibility.Visible;
+            BeginAnswer(text);
+            SetState("ready", "¿Guardar este recuerdo?");
+            Keyboard.Focus(rejectMemory);
+        }
+
+        private void CompleteMemory(bool accepted)
+        {
+            if (!IsVisible || memoryConfirmation.Visibility != Visibility.Visible) return;
+            string text = query.Text;
+            ClearMemoryConfirmation();
+            string outcome = "No se guardó ningún recuerdo.";
+            string state = "Recuerdo no guardado";
+            if (accepted)
+            {
+                try
+                {
+                    memoryStore().Add(text);
+                    outcome = "Recuerdo guardado en este equipo.";
+                    state = "Recuerdo guardado";
+                }
+                catch (Exception error)
+                {
+                    if (!MemoryStore.IsStorageError(error) && !(error is ArgumentException || error is InvalidOperationException)) throw;
+                    outcome = "No se pudo guardar el recuerdo. Revisa el acceso o el espacio para recuerdos.";
+                }
+            }
+            SetState("ready", state);
+            Place(null);
+            ShowNotice(outcome);
+            Keyboard.Focus(prompt);
+        }
+
+        private void ClearMemoryConfirmation()
+        {
+            if (memoryConfirmation.Visibility != Visibility.Visible) return;
+            memoryConfirmation.Visibility = Visibility.Collapsed;
+            caption.Text = "RECUERDOS PERSONALES";
+            query.Text = "";
         }
 
         private static ChatSettings ReadSettings()
@@ -409,33 +487,55 @@ namespace Vega
             }
         }
 
-        private async void Search(string text)
+        private void BeginAnswer(string text)
         {
-            Stop();
-            var settings = ReadSettings();
-            if (settings != null)
-            {
-                if (EngineChanged(lastChatSettings, settings)) ClearConversation();
-                if (!settings.SaveHistory && WasSaving(lastChatSettings)) DetachHistory();
-                lastChatSettings = settings;
-            }
-
+            caption.Text = memoryConfirmation.Visibility == Visibility.Visible ? "RECUERDO PROPUESTO" : "RESPUESTA DE VEGA";
             query.Text = text;
             transcript.Inlines.Clear();
             notice.Visibility = replay.Visibility = Visibility.Collapsed;
             answer.Visibility = Visibility.Visible;
             answerBody.ScrollToTop();
             Place(null);
+        }
 
+        private async void Search(string text, ChatSettings settings)
+        {
+            Stop();
             if (settings == null)
             {
+                // The unavailable name could have been used in a memory command. Do not retain or echo the draft.
+                ClearPrompt();
+                BeginAnswer("");
                 ShowIssue("No se pudo leer la configuración. Revisa el archivo de configuración y vuelve a intentarlo.");
                 return;
             }
+            if (EngineChanged(lastChatSettings, settings)) ClearConversation();
+            if (!settings.SaveHistory && WasSaving(lastChatSettings)) DetachHistory();
+            lastChatSettings = settings;
+            BeginAnswer(text);
+
             if (string.IsNullOrWhiteSpace(settings.ModelId))
             {
                 ShowIssue("Elige un modelo local en «Configuración…» desde el menú del icono de Vega en la bandeja.");
                 return;
+            }
+
+            string[] personalMemories = null;
+            if (settings.UseMemories)
+            {
+                try
+                {
+                    var saved = memoryStore().List();
+                    personalMemories = saved.Where(memory => memory.IsReadable).Select(memory => memory.Text).ToArray();
+                    if (personalMemories.Length != saved.Length)
+                        ShowNotice("No se pudieron leer algunos recuerdos personales. Esos recuerdos no se enviaron.");
+                }
+                catch (Exception error)
+                {
+                    if (!MemoryStore.IsStorageError(error)) throw;
+                    ShowIssue("No se pudieron leer los recuerdos personales. Revisa el acceso o desactiva «Usar recuerdos».");
+                    return;
+                }
             }
 
             using (var pending = new CancellationTokenSource())
@@ -453,7 +553,7 @@ namespace Vega
                             bool follow = answerBody.VerticalOffset >= answerBody.ScrollableHeight;
                             transcript.Inlines.Add(new Run(delta));
                             if (follow) answerBody.ScrollToEnd();
-                        })), pending.Token, conversation.Snapshot());
+                        })), pending.Token, conversation.Snapshot(), personalMemories);
                 }
                 catch (OperationCanceledException)
                 {
@@ -546,6 +646,7 @@ namespace Vega
 
         private void Stop()
         {
+            ClearMemoryConfirmation();
             var previous = request;
             request = null;
             savePendingTurn = false;
@@ -636,6 +737,11 @@ namespace Vega
             return new Border { Child = child, CornerRadius = new CornerRadius(radius), Padding = padding,
                 Background = Gradient("#EE162139", "#ED0D1327", "#EE19172E"), BorderBrush = PanelEdge, BorderThickness = new Thickness(1),
                 Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 10, Direction = 270, Color = ColorOf("#030510"), Opacity = .46 } };
+        }
+
+        private static Button MakeMemoryButton(string name)
+        {
+            return MakeButton(name, Text(name, 12, Ink), 0, 44, 9, Brushes.Transparent, PanelEdge, Hover);
         }
 
         private static Button MakeButton(string name, object icon, double width, double height, double radius,
