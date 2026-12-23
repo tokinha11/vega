@@ -8,7 +8,7 @@ S4 «Hasta que las borre manualmente» «Mantiene los hilos hasta que decidas el
 ## Tasks
 T1 S1,S4 · worker · protected per-user store · 3d17463 (547 lines), 707754a (66 lines). RED 1/5 then 5/7 → GREEN 7/7 incl. crash recovery. Independent deletion and DPAPI probes passed; review approved.
 T2 S2 · worker · opt-in preference · 3f54457 (91 lines). RED missing setting → GREEN 7/7, build and 390×510 render passed.
-T3 S1-S4 · worker · connect thread history, browse, resume and delete · pending
+T3 S1-S4 · worker · connect thread history, browse, resume and delete · 3eac115 + c95049d (690 net diff lines). RED 13/16, then 20/22 → GREEN 50/50 suite (18.16s). Opt-out detaches append target, not turn provenance. Independent deletion probe and WPF confirmation passed. Review approved; external deletion does not invalidate other processes' RAM.
 ## Log
 L1 Todos los cambios revisados y aprovados podemos juntarlos a la rama main y publicarlos en el repositorio principal, y ahora continuamos con la siguiente fase.
 L2 Al activar «Guardar historial» (recomendado)
