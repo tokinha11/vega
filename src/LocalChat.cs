@@ -25,8 +25,14 @@ namespace Vega
         }
 
         // Delivers text as it arrives; callers marshal to their UI thread if needed.
-        public async Task StreamAsync(string provider, string model, string systemMessage, string question,
+        public Task StreamAsync(string provider, string model, string systemMessage, string question,
             Action<string> onDelta, CancellationToken cancellationToken)
+        {
+            return StreamAsync(provider, model, systemMessage, question, onDelta, cancellationToken, null);
+        }
+
+        internal async Task StreamAsync(string provider, string model, string systemMessage, string question,
+            Action<string> onDelta, CancellationToken cancellationToken, Tuple<string, string>[] history)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Uri endpoint = Endpoint(provider);
@@ -45,14 +51,15 @@ namespace Vega
                 await VerifyOllamaModelAsync(model, json, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
             }
-            byte[] body = Encoding.UTF8.GetBytes(json.Serialize(new {
-                model = model,
-                stream = true,
-                messages = new[] {
-                    new { role = "system", content = systemMessage },
-                    new { role = "user", content = question }
+            var messages = new List<object> { new { role = "system", content = systemMessage } };
+            if (history != null)
+                foreach (var turn in history)
+                {
+                    messages.Add(new { role = "user", content = turn.Item1 });
+                    messages.Add(new { role = "assistant", content = turn.Item2 });
                 }
-            }));
+            messages.Add(new { role = "user", content = question });
+            byte[] body = Encoding.UTF8.GetBytes(json.Serialize(new { model = model, stream = true, messages = messages }));
             var request = PostRequest(endpoint, provider, "text/event-stream", body.Length, cancellationToken);
             using (cancellationToken.Register(request.Abort))
             using (HttpWebResponse response = await OpenAsync(request, body, provider, endpoint, cancellationToken).ConfigureAwait(false))

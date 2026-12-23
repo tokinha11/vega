@@ -18,11 +18,14 @@ namespace Vega
         private static readonly Brush Field = BrushOf("#0D1327");
 
         private readonly SettingsStore store;
+        private readonly ChatSettings initialSettings;
         private readonly TextBox name;
         private readonly TextBox style;
         private readonly ComboBox provider;
         private readonly TextBox magnitude;
         private readonly TextBox ollama;
+
+        public event Action<ChatSettings, ChatSettings> Saved;
 
         public static SettingsWindow CreateForCurrentUser()
         {
@@ -46,6 +49,7 @@ namespace Vega
         private SettingsWindow(SettingsStore store, ChatSettings settings)
         {
             this.store = store;
+            initialSettings = settings;
             Title = "Configuración de Vega";
             FontFamily = new FontFamily("Segoe UI Variable, Segoe UI");
             FontSize = 14;
@@ -121,9 +125,11 @@ namespace Vega
 
         private void Save()
         {
+            ChatSettings saved;
             try
             {
-                store.Save(new ChatSettings(name.Text, style.Text, (ChatProvider)provider.SelectedItem, magnitude.Text, ollama.Text));
+                saved = new ChatSettings(name.Text, style.Text, (ChatProvider)provider.SelectedItem, magnitude.Text, ollama.Text);
+                store.Save(saved);
             }
             catch (Exception error)
             {
@@ -132,6 +138,7 @@ namespace Vega
                     Title, MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
+            if (Saved != null) Saved(initialSettings, saved);
             Close();
         }
 

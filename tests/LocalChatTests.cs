@@ -24,6 +24,7 @@ internal static class LocalChatTests
         var tests = new Action[] {
             delegate { Stream("Magnitude", 10100, "/inference/v1/chat/completions"); },
             delegate { Stream("Ollama", 11434, "/v1/chat/completions"); },
+            MagnitudeHistory, OllamaHistory,
             RejectUnsupportedInputs, ReportUnavailable, ReportMissingModel, RejectRedirect,
             RejectMalformedOrIncompleteStream, RejectCloudAlias, RejectUnverifiedModel,
             CancelBeforeRequest, CancelOllamaPreflight, CancelOpenStream
@@ -38,8 +39,13 @@ internal static class LocalChatTests
         return passed == tests.Length ? 0 : 1;
     }
 
-    private static void Stream(string provider, int port, string path)
+    private static void MagnitudeHistory() { Stream("Magnitude", 10100, "/inference/v1/chat/completions", true); }
+    private static void OllamaHistory() { Stream("Ollama", 11434, "/v1/chat/completions", true); }
+
+    private static void Stream(string provider, int port, string path, bool withHistory = false)
     {
+        var history = new[] { Tuple.Create("Primera pregunta", "Primera respuesta"),
+            Tuple.Create("¿Y luego?", "Segunda respuesta\n") };
         var firstDelta = new TaskCompletionSource<bool>();
         var deltas = new List<string>();
         using (var server = new FakeServer(async delegate(NetworkStream wire, string headers, string body)
@@ -49,9 +55,16 @@ internal static class LocalChatTests
             Equal("local/model:small", json["model"]);
             Equal(true, json["stream"]);
             var messages = (System.Collections.ArrayList)json["messages"];
-            Equal(2, messages.Count);
+            Equal(withHistory ? 6 : 2, messages.Count);
             Message(messages[0], "system", "Eres ‘Vega’.\nEscucha.");
-            Message(messages[1], "user", "¿Qué es una \"Saga\"?");
+            if (withHistory)
+            {
+                Message(messages[1], "user", "Primera pregunta");
+                Message(messages[2], "assistant", "Primera respuesta");
+                Message(messages[3], "user", "¿Y luego?");
+                Message(messages[4], "assistant", "Segunda respuesta\n");
+            }
+            Message(messages[messages.Count - 1], "user", "¿Qué es una \"Saga\"?");
             StartChunks(wire);
             SendChunk(wire, First);
             await firstDelta.Task;
@@ -60,11 +73,16 @@ internal static class LocalChatTests
         }, provider == "Ollama", "local/model:small"))
         {
             LocalChat client = Client(server, port, path);
-            Task request = client.StreamAsync(provider, "local/model:small", "Eres ‘Vega’.\nEscucha.", "¿Qué es una \"Saga\"?", delegate(string delta)
+            Action<string> onDelta = delegate(string delta)
             {
                 deltas.Add(delta);
                 firstDelta.TrySetResult(true);
-            }, CancellationToken.None);
+            };
+            const string system = "Eres ‘Vega’.\nEscucha.";
+            const string question = "¿Qué es una \"Saga\"?";
+            Task request = withHistory
+                ? client.StreamAsync(provider, "local/model:small", system, question, onDelta, CancellationToken.None, history)
+                : client.StreamAsync(provider, "local/model:small", system, question, onDelta, CancellationToken.None);
             WaitForRequest(server, request);
             server.Completion.GetAwaiter().GetResult();
             Equal(2, deltas.Count);

@@ -15,7 +15,13 @@ Start Magnitude or Ollama and download a local chat model. Vega does not install
 
 - Right-click the tray icon and choose **Configuración…**. Set the assistant's name and response style, choose **Magnitude** or **Ollama**, and enter the exact model ID for each engine. You can leave an ID blank during download. **Guardar** stores the preferences for your Windows account in `%LOCALAPPDATA%\Vega\settings.xml`; **Cancelar** discards your edits.
 - Press **Ctrl + Shift + Space** or click the Vega tray icon to show the overlay. If the shortcut is already taken, use the tray icon.
-- Type a question and press **Enter**. Each request sends your configured identity and current question to the selected engine. Answers stream into the overlay. Voice input is not supported.
-- Press **Esc** to hide Vega. To exit, right-click the tray icon and choose **Salir de Vega**.
+- Type a question and press **Enter**. Vega sends your configured identity, recent completed turns, and your new question to the selected local engine. Answers stream into the overlay. Voice input is not supported.
+- Press **Esc** to cancel and hide Vega without losing completed turns. Right-click the tray icon and choose **Nueva conversación** to clear the conversation and draft, or **Salir de Vega** to exit.
+
+### Conversation memory
+
+Vega keeps conversation history only in memory; it does not save it to disk. It retains up to 8 completed question–answer pairs and 16,000 UTF-16 code units of prior history, dropping the oldest whole pairs first. A completed pair that exceeds the limit clears the previous history and is not retained. Failed or cancelled answers do not enter history.
+
+Saving a different active engine or model starts a fresh conversation, even if you switch back before asking again. Vega also checks for changes to the active engine or model before each question.
 
 Vega connects to loopback only (Magnitude `10100/inference/v1`, Ollama `11434/v1`). Use a trusted local server and a downloaded model, not a cloud alias. Before sending a question to Ollama, Vega sends just the model ID to `/api/show` and stops if the metadata indicates a remote model or cannot confirm a local one. Vega rejects explicit `:cloud` and `-cloud` suffixes. The first request can take longer while the engine loads the model. Use **Detener** to cancel, or **Esc** to cancel and hide the window.

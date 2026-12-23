@@ -63,12 +63,14 @@ namespace Vega
             {
                 SettingsWindow settings = null;
                 menu.Items.Add("Invocar a Vega", null, delegate { invoke(); });
+                menu.Items.Add("Nueva conversación", null, delegate { overlay.NewConversation(); });
                 menu.Items.Add("Configuración…", null, delegate {
                     overlay.Dismiss();
                     if (settings == null)
                     {
                         settings = SettingsWindow.CreateForCurrentUser();
                         if (settings == null) return;
+                        settings.Saved += overlay.SettingsSaved;
                         settings.Closed += delegate { settings = null; };
                         settings.Show();
                     }

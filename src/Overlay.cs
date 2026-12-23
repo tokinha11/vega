@@ -51,6 +51,8 @@ namespace Vega
         private readonly TextBlock transcript = Text("", 14, BrushOf("#DCE8F9"));
         private readonly TextBlock notice = Text("", 14, Ink);
         private readonly LocalChat chat = new LocalChat();
+        private readonly Conversation conversation = new Conversation();
+        private ChatSettings lastChatSettings;
         private CancellationTokenSource request;
         private SpeechSynthesizer speech;
         private bool arriving;
@@ -209,6 +211,37 @@ namespace Vega
             SetState("idle", IdleLabel);
         }
 
+        public void NewConversation()
+        {
+            Dismiss();
+            ClearConversation();
+        }
+
+        public void SettingsSaved(ChatSettings previous, ChatSettings saved)
+        {
+            if (EngineChanged(previous, saved) || EngineChanged(lastChatSettings, saved))
+                NewConversation();
+            lastChatSettings = saved;
+        }
+
+        private static bool EngineChanged(ChatSettings previous, ChatSettings current)
+        {
+            return previous != null && (previous.Provider != current.Provider ||
+                !string.Equals(previous.ModelId, current.ModelId, StringComparison.Ordinal));
+        }
+
+        private void ClearConversation()
+        {
+            conversation.Clear();
+            lastChatSettings = null;
+            // Do not let Undo bring a draft from the previous conversation back.
+            prompt.IsUndoEnabled = false;
+            prompt.Clear();
+            prompt.IsUndoEnabled = true;
+            query.Text = notice.Text = "";
+            notice.Visibility = replay.Visibility = Visibility.Collapsed;
+        }
+
         private void KeepWindow(object sender, CancelEventArgs e)
         {
             e.Cancel = true;
@@ -305,6 +338,19 @@ namespace Vega
         private async void Search(string text)
         {
             Stop();
+            ChatSettings settings = null;
+            try { settings = SettingsStore.ForCurrentUser().Load(); }
+            catch (Exception error)
+            {
+                if (!(error is System.IO.IOException || error is UnauthorizedAccessException || error is XmlException ||
+                    error is System.Security.SecurityException)) throw;
+            }
+            if (settings != null)
+            {
+                if (EngineChanged(lastChatSettings, settings)) ClearConversation();
+                lastChatSettings = settings;
+            }
+
             query.Text = text;
             transcript.Inlines.Clear();
             notice.Visibility = replay.Visibility = Visibility.Collapsed;
@@ -312,12 +358,8 @@ namespace Vega
             answerBody.ScrollToTop();
             Place(null);
 
-            ChatSettings settings;
-            try { settings = SettingsStore.ForCurrentUser().Load(); }
-            catch (Exception error)
+            if (settings == null)
             {
-                if (!(error is System.IO.IOException || error is UnauthorizedAccessException || error is XmlException ||
-                    error is System.Security.SecurityException)) throw;
                 ShowIssue("No se pudo leer la configuración. Revisa el archivo de configuración y vuelve a intentarlo.");
                 return;
             }
@@ -341,7 +383,7 @@ namespace Vega
                             bool follow = answerBody.VerticalOffset >= answerBody.ScrollableHeight;
                             transcript.Inlines.Add(new Run(delta));
                             if (follow) answerBody.ScrollToEnd();
-                        })), pending.Token);
+                        })), pending.Token, conversation.Snapshot());
                 }
                 catch (OperationCanceledException)
                 {
@@ -355,6 +397,7 @@ namespace Vega
                     if (!IsVisible || !ReferenceEquals(request, pending)) return;
                     request = null;
                     if (failure != null) { ShowIssue(failure); return; }
+                    conversation.Add(text, transcript.Text);
                     replay.Visibility = Visibility.Visible;
                     Place(null);
                     Speak();
