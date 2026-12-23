@@ -31,6 +31,7 @@ namespace Vega
 
         public Guid Id { get; private set; }
         public DateTime UpdatedUtc { get; private set; }
+        // Null when DPAPI cannot decrypt the preview; the thread ID remains usable.
         public string FirstQuestion { get; private set; }
     }
 
@@ -64,7 +65,7 @@ namespace Vega
             {
                 while (query.Read())
                     threads.Add(new HistoryThreadSummary(new Guid(query.Blob(0)),
-                        new DateTime(query.Integer(1), DateTimeKind.Utc), Unprotect(query.Blob(2))));
+                        new DateTime(query.Integer(1), DateTimeKind.Utc), UnprotectPreview(query.Blob(2))));
             }
             return threads.ToArray();
         }
@@ -184,6 +185,12 @@ namespace Vega
         {
             if (value == null) throw new ArgumentNullException(parameter);
             return ProtectedData.Protect(Utf8.GetBytes(value), null, DataProtectionScope.CurrentUser);
+        }
+
+        private static string UnprotectPreview(byte[] value)
+        {
+            try { return Unprotect(value); }
+            catch (CryptographicException) { return null; }
         }
 
         private static string Unprotect(byte[] value)

@@ -9,9 +9,11 @@ S4 «Hasta que las borre manualmente» «Mantiene los hilos hasta que decidas el
 T1 S1,S4 · worker · protected per-user store · 3d17463 (547 lines), 707754a (66 lines). RED 1/5 then 5/7 → GREEN 7/7 incl. crash recovery. Independent deletion and DPAPI probes passed; review approved.
 T2 S2 · worker · opt-in preference · 3f54457 (91 lines). RED missing setting → GREEN 7/7, build and 390×510 render passed.
 T3 S1-S4 · worker · connect thread history, browse, resume and delete · 3eac115 + c95049d (690 net diff lines). RED 13/16, then 20/22 → GREEN 50/50 suite (18.16s). Opt-out detaches append target, not turn provenance. Independent deletion probe and WPF confirmation passed. Review approved; external deletion does not invalidate other processes' RAM.
+T4 S1,S3,S4 · worker · isolate unreadable previews on fix/history-preview · pending
 ## Log
 L1 Todos los cambios revisados y aprovados podemos juntarlos a la rama main y publicarlos en el repositorio principal, y ahora continuamos con la siguiente fase.
 L2 Al activar «Guardar historial» (recomendado)
 L3 Abrir un hilo vacío y permitir retomar otro (recomendado)
 L4 Hasta que las borre manualmente
-L5 Phase 1 published to origin/main at bcee89a. Phase 2 remains local.
+L5 Phase 1 published to origin/main at bcee89a. Phase 2 remains local at af46508. Publication blocked: delivery review-f4c24fe4171f49ef terminal native_stop_required, unknown_causality R3-001, corroborated R4-001 (one unreadable preview blocks thread listing); requires maintainer inspection. No push or merge.
+L6 Vale, vamos a solucionar ambas fases antes de continuar con la fase 4

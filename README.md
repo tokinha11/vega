@@ -24,6 +24,8 @@ Start Magnitude or Ollama and download a local chat model. Vega does not install
 
 Vega starts with an empty conversation. Right-click its tray icon and choose **Historial…** to read saved conversations without sending anything to a model. Select a thread and choose **Retomar** to replace the current context. Use the same engine and model as the saved thread, then invoke Vega and ask your next question. Only recent context is sent. **Nueva conversación** starts fresh without deleting saved threads. To remove a thread, choose **Eliminar…** and confirm. Removing the active thread also cancels its pending response and clears its context.
 
+If Vega cannot decrypt a thread’s first question, **Historial…** still lists the thread as **Vista previa no disponible**. You cannot read or resume that thread, but you can still delete it manually without removing other threads.
+
 History uses the Windows 10/11 system SQLite library and `%LOCALAPPDATA%\Vega\history.sqlite3`. Vega protects questions, replies and the thread's engine and model with Windows DPAPI for the current user before writing to SQLite. IDs, timing, sizes and counts are not encrypted. This does not isolate data from other programs running as you. Keep using a trusted local engine; it may have its own logging policy. Deletion removes the thread from the database, not necessarily from backups or recoverable disk pages.
 
 The active context sent to the model retains up to 8 completed question–answer pairs and 16,000 UTF-16 code units of prior history, dropping the oldest whole pairs first. A completed pair that exceeds the limit clears the previous history and is not retained. Failed or cancelled answers do not enter history.
