@@ -27,7 +27,8 @@ internal static class OverlayTests
             BrowseAndResumeExplicitly, DeleteClearsOnlyActiveThread, DeleteAfterOptOutClearsContext,
             DeleteAfterReenableClearsContext, MissingThreadIsNotRecreated, SaveFailureKeepsChatUsable,
             MemoryRequiresExplicitConfirmation, MemoryCommandStopsWithoutChangingHistory,
-            UsesFreshOptedInMemories, MemoryFailuresAreVisible };
+            UsesFreshOptedInMemories, MemoryFailuresAreVisible, MemoryAcceptsOpeningPunctuationAfterAddress,
+            MemoryUsesLastReadIdentityWithoutChat };
         int passed = 0;
         foreach (Action test in tests)
         {
@@ -685,6 +686,42 @@ internal static class OverlayTests
             Equal(exact, store.List().Single().Text);
             AssertCommandPrivate(w, null);
         }, memoryStore: () => { accesses++; return store; });
+    }
+
+    private static void MemoryAcceptsOpeningPunctuationAfterAddress()
+    {
+        var history = new HistoryStore(Path.Combine(scratch, "command-punctuation", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SettingsStore.Current.SaveHistory = true;
+            const string text = "mi cita médica es el jueves!";
+            Submit(w, "Vega, ¡recuerda que " + text);
+            Equal(true, VisibleText(w, text));
+            AssertCommandPrivate(w, null);
+            FindButton(w, "No guardar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, VisibleText(w, "No se guardó ningún recuerdo."));
+            Equal(0, history.ListThreads().Length);
+        }, history);
+    }
+
+    private static void MemoryUsesLastReadIdentityWithoutChat()
+    {
+        var history = new HistoryStore(Path.Combine(scratch, "command-identity", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SettingsStore.Current.SaveHistory = true;
+            const string text = "prefiero ejemplos";
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                Submit(w, "Nova, recuerda que " + text);
+                Equal(true, VisibleText(w, text));
+                AssertCommandPrivate(w, null);
+                FindButton(w, "No guardar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Equal(true, VisibleText(w, "No se guardó ningún recuerdo."));
+                Equal(0, history.ListThreads().Length);
+                SettingsStore.Error = new System.Xml.XmlException();
+            }
+        }, history);
     }
 
     private static void MemoryCommandStopsWithoutChangingHistory()

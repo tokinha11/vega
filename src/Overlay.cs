@@ -65,6 +65,7 @@ namespace Vega
         private Guid? appendTarget;
         private bool savePendingTurn;
         private ChatSettings lastChatSettings;
+        private string lastAssistantName;
         private CancellationTokenSource request;
         private SpeechSynthesizer speech;
         private bool arriving;
@@ -246,6 +247,7 @@ namespace Vega
                 NewConversation();
             if (!saved.SaveHistory && (WasSaving(previous) || WasSaving(lastChatSettings))) DetachHistory();
             lastChatSettings = saved;
+            lastAssistantName = saved.AssistantName;
         }
 
         internal HistoryStore History
@@ -415,9 +417,8 @@ namespace Vega
             string text = prompt.Text;
             if (string.IsNullOrWhiteSpace(text)) { Keyboard.Focus(prompt); return; }
             var settings = ReadSettings();
-            var identity = settings ?? lastChatSettings;
             string memory;
-            if (MemoryCommand.TryRead(text, identity == null ? null : identity.AssistantName, out memory))
+            if (MemoryCommand.TryRead(text, lastAssistantName, out memory))
                 ConfirmMemory(memory);
             else
                 Search(text.Trim(), settings);
@@ -476,9 +477,14 @@ namespace Vega
             query.Text = "";
         }
 
-        private static ChatSettings ReadSettings()
+        private ChatSettings ReadSettings()
         {
-            try { return SettingsStore.ForCurrentUser().Load(); }
+            try
+            {
+                var settings = SettingsStore.ForCurrentUser().Load();
+                lastAssistantName = settings.AssistantName;
+                return settings;
+            }
             catch (Exception error)
             {
                 if (!(error is IOException || error is UnauthorizedAccessException || error is XmlException ||

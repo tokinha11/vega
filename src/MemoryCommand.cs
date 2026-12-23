@@ -13,7 +13,7 @@ namespace Vega
                 names += "|" + string.Join(@"\s+", Array.ConvertAll(Regex.Split(assistantName.Trim(), @"\s+"), Regex.Escape));
 
             var command = Regex.Match(input, @"\A\s*[¿¡]?\s*(?:(?:" + names +
-                @")(?:\s*[:,]\s*|\s+))?recuerda\s+que\b\s*(?:[:,]\s*)?",
+                @")(?:\s*[:,]\s*|\s+)(?:[¿¡]\s*)?)?recuerda\s+que\b\s*(?:[:,]\s*)?",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             text = command.Success ? input.Substring(command.Length) : null;
             return command.Success;
