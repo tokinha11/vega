@@ -24,6 +24,7 @@ namespace Vega
         private readonly ComboBox provider;
         private readonly TextBox magnitude;
         private readonly TextBox ollama;
+        private readonly CheckBox saveHistory;
 
         public event Action<ChatSettings, ChatSettings> Saved;
 
@@ -98,6 +99,17 @@ namespace Vega
             emptyHelp.Margin = new Thickness(0, 10, 0, 0);
             engine.Children.Add(emptyHelp);
 
+            var history = AddSection(form, "Historial");
+            const string historyHelp = "Solo guarda en este equipo los intercambios completados a partir de la activación. "
+                + "Los hilos se conservan hasta que los elimines manualmente desde el historial.";
+            saveHistory = new CheckBox { Content = "Guardar _historial", IsChecked = settings.SaveHistory,
+                Foreground = Ink, MinHeight = 32, Margin = new Thickness(0, 4, 0, 0),
+                VerticalContentAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(saveHistory, "Guardar historial");
+            AutomationProperties.SetHelpText(saveHistory, historyHelp);
+            history.Children.Add(saveHistory);
+            history.Children.Add(Text(historyHelp, 12, Muted));
+
             var footer = new StackPanel { Margin = new Thickness(22, 0, 22, 12) };
             footer.Children.Add(Text("Los cambios solo se aplican al guardar.", 12, Muted));
             var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
@@ -128,7 +140,8 @@ namespace Vega
             ChatSettings saved;
             try
             {
-                saved = new ChatSettings(name.Text, style.Text, (ChatProvider)provider.SelectedItem, magnitude.Text, ollama.Text);
+                saved = new ChatSettings(name.Text, style.Text, (ChatProvider)provider.SelectedItem,
+                    magnitude.Text, ollama.Text, saveHistory.IsChecked == true);
                 store.Save(saved);
             }
             catch (Exception error)

@@ -1,0 +1,17 @@
+# Vega Memory · Phase 2
+Branch: feat/persistent-history. Baseline: bcee89a.
+## Specs
+S1 «Historial persistente local con SQLite» «toda esta informacion de memoria debería permanacer en local si es posible, para no compartir datos personales.»
+S2 «Al activar «Guardar historial» (recomendado)» «Por defecto solo usa RAM. Al activar la opción, guarda los siguientes intercambios completados.»
+S3 «Abrir un hilo vacío y permitir retomar otro (recomendado)» «Puedes consultar el historial y elegir un hilo. Nada anterior se envía al modelo automáticamente.»
+S4 «Hasta que las borre manualmente» «Mantiene los hilos hasta que decidas eliminarlos desde el historial.»
+## Tasks
+T1 S1,S4 · worker · protected per-user store · pending
+T2 S2 · worker · opt-in preference · pending
+T3 S1-S4 · worker · connect thread history, browse, resume and delete · pending
+## Log
+L1 Todos los cambios revisados y aprovados podemos juntarlos a la rama main y publicarlos en el repositorio principal, y ahora continuamos con la siguiente fase.
+L2 Al activar «Guardar historial» (recomendado)
+L3 Abrir un hilo vacío y permitir retomar otro (recomendado)
+L4 Hasta que las borre manualmente
+L5 Phase 1 published to origin/main at bcee89a. Phase 2 remains local.

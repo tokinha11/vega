@@ -14,13 +14,14 @@ namespace Vega
     internal sealed class ChatSettings
     {
         public ChatSettings(string assistantName, string responseStyle, ChatProvider provider,
-            string magnitudeModelId, string ollamaModelId)
+            string magnitudeModelId, string ollamaModelId, bool saveHistory = false)
         {
             AssistantName = string.IsNullOrWhiteSpace(assistantName) ? "Vega" : assistantName;
             ResponseStyle = string.IsNullOrWhiteSpace(responseStyle) ? "Clara, cercana y concisa" : responseStyle;
             Provider = provider;
             MagnitudeModelId = string.IsNullOrWhiteSpace(magnitudeModelId) ? "" : magnitudeModelId;
             OllamaModelId = string.IsNullOrWhiteSpace(ollamaModelId) ? "" : ollamaModelId;
+            SaveHistory = saveHistory;
         }
 
         public string AssistantName { get; private set; }
@@ -28,6 +29,7 @@ namespace Vega
         public ChatProvider Provider { get; private set; }
         public string MagnitudeModelId { get; private set; }
         public string OllamaModelId { get; private set; }
+        public bool SaveHistory { get; private set; }
         public string ModelId { get { return Provider == ChatProvider.Ollama ? OllamaModelId : MagnitudeModelId; } }
         public string SystemPrompt { get { return "Eres " + AssistantName + ".\nEstilo de respuesta: " + ResponseStyle; } }
     }
@@ -65,9 +67,12 @@ namespace Vega
             if (root.Name != "settings" || (provider != "Magnitude" && provider != "Ollama"))
                 throw new XmlException("El archivo de configuración de Vega no es válido.");
 
+            bool enabled;
+            var history = root.Element("saveHistory");
+            var saveHistory = history != null && !history.HasElements && bool.TryParse(history.Value, out enabled) && enabled;
             return new ChatSettings((string)root.Element("assistantName"), (string)root.Element("responseStyle"),
                 provider == "Ollama" ? ChatProvider.Ollama : ChatProvider.Magnitude,
-                (string)root.Element("magnitudeModelId"), (string)root.Element("ollamaModelId"));
+                (string)root.Element("magnitudeModelId"), (string)root.Element("ollamaModelId"), saveHistory);
         }
 
         public void Save(ChatSettings settings)
@@ -77,7 +82,8 @@ namespace Vega
                 new XElement("responseStyle", settings.ResponseStyle),
                 new XElement("provider", settings.Provider),
                 new XElement("magnitudeModelId", settings.MagnitudeModelId),
-                new XElement("ollamaModelId", settings.OllamaModelId));
+                new XElement("ollamaModelId", settings.OllamaModelId),
+                new XElement("saveHistory", settings.SaveHistory));
 
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

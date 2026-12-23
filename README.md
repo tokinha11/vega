@@ -20,7 +20,9 @@ Start Magnitude or Ollama and download a local chat model. Vega does not install
 
 ### Conversation memory
 
-Vega keeps conversation history only in memory; it does not save it to disk. It retains up to 8 completed question–answer pairs and 16,000 UTF-16 code units of prior history, dropping the oldest whole pairs first. A completed pair that exceeds the limit clears the previous history and is not retained. Failed or cancelled answers do not enter history.
+**Guardar historial** in **Configuración…** is off by default, including when upgrading. Enable it and choose **Guardar** to opt into local storage of future completed exchanges. Turning it off stops future saves without deleting saved conversations.
+
+The active context sent to the model retains up to 8 completed question–answer pairs and 16,000 UTF-16 code units of prior history, dropping the oldest whole pairs first. A completed pair that exceeds the limit clears the previous history and is not retained. Failed or cancelled answers do not enter history.
 
 Saving a different active engine or model starts a fresh conversation, even if you switch back before asking again. Vega also checks for changes to the active engine or model before each question.
 
