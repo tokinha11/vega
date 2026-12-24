@@ -28,7 +28,8 @@ internal static class OverlayTests
             DeleteAfterReenableClearsContext, MissingThreadIsNotRecreated, SaveFailureKeepsChatUsable,
             MemoryRequiresExplicitConfirmation, MemoryCommandStopsWithoutChangingHistory,
             UsesFreshOptedInMemories, MemoryFailuresAreVisible, MemoryAcceptsOpeningPunctuationAfterAddress,
-            MemoryUsesLastReadIdentityWithoutChat };
+            MemoryUsesLastReadIdentityWithoutChat, SuggestsOnlyAfterReplyAndWaitsForConsent,
+            SkipsIndirectAndUnsuccessfulTurns, DiscardsStaleSuggestions };
         int passed = 0;
         foreach (Action test in tests)
         {
@@ -136,6 +137,10 @@ internal static class OverlayTests
             FindButton(w, "Reproducir de nuevo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Equal("Respuesta completa.", SpeechSynthesizer.Spoken);
             Equal(false, ReferenceEquals(first, SpeechSynthesizer.Last));
+            FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, VisibleText(w, "RESPUESTA DISPONIBLE"));
+            Equal(true, VisibleText(w, "Respuesta completa."));
+            Equal(true, FindButton(w, "Reproducir de nuevo").IsEnabled);
         });
     }
 
@@ -865,6 +870,161 @@ internal static class OverlayTests
         }, memoryStore: () => new MemoryStore(path));
     }
 
+    private static void SuggestsOnlyAfterReplyAndWaitsForConsent()
+    {
+        var path = Path.Combine(scratch, "suggestions", "memories.sqlite3");
+        var store = new MemoryStore(path);
+        int accesses = 0;
+        WithOverlay(w =>
+        {
+            const string preference = "Prefiero respuestas breves";
+            Submit(w, preference);
+            Complete(w, "Entendido");
+            Equal(false, HasMemoryConfirmation(w));
+            SetSuggestions(w, true);
+            Equal(false, SettingsStore.Current.SaveHistory);
+            Equal(false, SettingsStore.Current.UseMemories);
+            Equal(false, HasMemoryConfirmation(w));
+
+            string[] facts = { preference, "Trabajo como desarrollador de software.", "Mi perro se llama Max" };
+            for (int i = 0; i < facts.Length; i++)
+            {
+                Submit(w, facts[i]);
+                Equal(facts[i], LocalChat.Question);
+                Equal(null, LocalChat.PersonalMemories);
+                Equal(false, HasMemoryConfirmation(w));
+                if (i == 0) History(preference, "Entendido");
+                var request = LocalChat.Completion;
+                Complete(w, "Respuesta original");
+                Equal(request, LocalChat.Completion);
+                Equal(true, VisibleText(w, "Respuesta original"));
+                Equal(true, VisibleText(w, "¿Guardar este recuerdo?"));
+                Equal(2, Controls(w).OfType<TextBlock>().Count(t => t.IsVisible && t.Text == facts[i]));
+                Equal(false, FindButton(w, "Guardar recuerdo").IsDefault);
+                AssertControlsFit(w, "Guardar recuerdo", "No guardar", "Reproducir de nuevo");
+                Equal(0, accesses);
+                Equal(false, File.Exists(path));
+                FindButton(w, "Reproducir de nuevo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Equal("Respuesta original", SpeechSynthesizer.Spoken);
+                FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Equal(true, HasMemoryConfirmation(w));
+                FindButton(w, "Reproducir de nuevo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                FindButton(w, i == 2 ? "Guardar recuerdo" : "No guardar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Equal(true, VisibleText(w, i == 2 ? "Recuerdo guardado en este equipo." : "No se guardó ningún recuerdo."));
+                Equal(false, HasMemoryConfirmation(w));
+                Equal(true, VisibleText(w, "Respuesta original"));
+                Equal("Respuesta original", SpeechSynthesizer.Spoken);
+                SpeechSynthesizer.Last.Complete();
+                Wait(() => VisibleText(w, "RESPUESTA DISPONIBLE"));
+            }
+            Equal(1, accesses);
+            Equal(facts[2], store.List().Single().Text);
+            Submit(w, "otra pregunta");
+            History(preference, "Entendido", facts[0], "Respuesta original",
+                facts[1], "Respuesta original", facts[2], "Respuesta original");
+        }, memoryStore: () => { accesses++; return store; });
+    }
+
+    private static void SkipsIndirectAndUnsuccessfulTurns()
+    {
+        WithOverlay(w =>
+        {
+            SetSuggestions(w, true);
+            foreach (var text in new[] { "¿Prefiero respuestas breves?", "«Prefiero respuestas breves»",
+                "Creo que prefiero respuestas breves", "No prefiero respuestas breves", "Si trabajo como docente",
+                "Prefiero que me respondas brevemente", "Prefiero respuestas breves. Mi perro se llama Max",
+                "Trabajo como docente y mi perro se llama Max", "Prefiero respuestas breves\nMi perro se llama Max",
+                "Prefiero " + new string('a', 492), "Prefiero" })
+            {
+                Submit(w, text);
+                Equal(text, LocalChat.Question);
+                Complete(w, "Prefiero respuestas breves");
+                Equal(false, HasMemoryConfirmation(w));
+            }
+
+            const string fact = "Mi perro se llama Max";
+            Submit(w, fact);
+            LocalChat.Delta("Respuesta parcial");
+            LocalChat.Completion.SetException(new InvalidOperationException("Error local"));
+            Wait(() => VisibleText(w, "Error local"));
+            Equal(false, HasMemoryConfirmation(w));
+
+            Submit(w, fact);
+            var canceled = LocalChat.Completion;
+            FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, LocalChat.Token.IsCancellationRequested);
+            canceled.SetResult(true);
+            Drain();
+            Equal(false, HasMemoryConfirmation(w));
+        });
+    }
+
+    private static void DiscardsStaleSuggestions()
+    {
+        var history = new HistoryStore(Path.Combine(scratch, "suggestions-history", "history.sqlite3"));
+        const string fact = "Mi perro se llama Max";
+        var thread = history.CreateThread(ChatProvider.Ollama, "local:small", fact, "Respuesta anterior");
+        WithOverlay(w =>
+        {
+            Submit(w, fact);
+            SetSuggestions(w, true);
+            Complete(w, "Activado a mitad de turno");
+            Equal(false, HasMemoryConfirmation(w));
+
+            Submit(w, fact);
+            SetSuggestions(w, false);
+            SetSuggestions(w, true);
+            Complete(w, "Desactivado a mitad de turno");
+            Equal(false, HasMemoryConfirmation(w));
+
+            Action<Action> stale = invalidate =>
+            {
+                PressEnter(w, fact);
+                Complete(w, "Respuesta válida");
+                var accept = FindButton(w, "Guardar recuerdo");
+                invalidate();
+                accept.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                w.InvokeFrom(new Point(0, 0));
+                Equal(false, HasMemoryConfirmation(w));
+            };
+            stale(() => SetSuggestions(w, false));
+            Equal(true, VisibleText(w, "Respuesta válida"));
+            SetSuggestions(w, true);
+            stale(() => PressEnter(w, "Siguiente pregunta"));
+            stale(() => w.Dismiss());
+            stale(() => w.NewConversation());
+            stale(() => Equal(null, w.ResumeThread(thread)));
+            Submit(w, "Pregunta del hilo retomado");
+            History(fact, "Respuesta anterior");
+            Complete(w, "Respuesta nueva");
+            Equal(false, HasMemoryConfirmation(w));
+
+            Submit(w, fact);
+            Complete(w, "Configuración posteriormente ilegible");
+            SettingsStore.Error = new System.Xml.XmlException();
+            FindButton(w, "Guardar recuerdo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, HasMemoryConfirmation(w));
+            Equal(true, VisibleText(w, "Configuración posteriormente ilegible"));
+        }, history);
+    }
+
+    private static bool HasMemoryConfirmation(Overlay w)
+    {
+        return Controls(w).OfType<Button>().Any(b => b.IsVisible && AutomationProperties.GetName(b) == "Guardar recuerdo");
+    }
+
+    private static void SetSuggestions(Overlay w, bool enabled)
+    {
+        var window = SettingsWindow.CreateForCurrentUser();
+        window.Saved += w.SettingsSaved;
+        var option = Controls(window).OfType<CheckBox>().SingleOrDefault(c =>
+            AutomationProperties.GetName(c) == "Sugerir recuerdos");
+        Equal(true, option != null);
+        Equal(!enabled, option.IsChecked);
+        option.IsChecked = enabled;
+        Controls(window).OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
     private static void AssertCommandPrivate(Overlay w, string previousQuestion, string previousSpeech = null)
     {
         var input = Controls(w).OfType<TextBox>().Single();
@@ -1016,7 +1176,7 @@ namespace Vega
     {
         public ChatProvider Provider;
         public string AssistantName, ResponseStyle, MagnitudeModelId, OllamaModelId;
-        public bool SaveHistory, UseMemories;
+        public bool SaveHistory, UseMemories, SuggestMemories;
         public string ModelId
         {
             get { return Provider == ChatProvider.Ollama ? OllamaModelId : MagnitudeModelId; }
@@ -1025,10 +1185,11 @@ namespace Vega
         public string SystemPrompt { get { return "Eres " + AssistantName + ".\nEstilo de respuesta: " + ResponseStyle; } }
 
         public ChatSettings(string name, string style, ChatProvider provider, string magnitude, string ollama,
-            bool saveHistory = false, bool useMemories = false)
+            bool saveHistory = false, bool useMemories = false, bool suggestMemories = false)
         {
             AssistantName = name; ResponseStyle = style; Provider = provider;
             MagnitudeModelId = magnitude; OllamaModelId = ollama; SaveHistory = saveHistory; UseMemories = useMemories;
+            SuggestMemories = suggestMemories;
         }
     }
 

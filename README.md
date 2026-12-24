@@ -28,6 +28,14 @@ Right-click the Vega tray icon and choose **Recuerdos…** to view, edit or dele
 
 **Configuración… → Usar recuerdos** is independent of **Guardar historial** and off by default. When enabled, each question includes all saved personal memories as context for the selected local model, including in new conversations and after engine changes. Only enable it with a trusted engine. Turning it off stops adding the memory list, but does not erase facts already quoted in a conversation or logged by an engine.
 
+#### Memory suggestions
+
+Enable **Configuración… → Sugerir recuerdos** and click **Guardar**. This option is off by default and independent of **Guardar historial** and **Usar recuerdos**.
+
+After answering, Vega can suggest saving a direct Spanish statement such as “Prefiero respuestas breves”, “Trabajo como desarrollador de software” or “Mi perro se llama Max”. Choose **Guardar recuerdo** or **No guardar**. Only confirmed suggestions become personal memories. Unlike explicit commands, these messages still go to the local chat model and appear in history if enabled.
+
+Local rules make no additional model request and may miss indirect or multi-sentence messages. Turning suggestions off keeps saved memories and leaves **Vega, recuerda que…** available.
+
 ### Conversation memory
 
 **Guardar historial** in **Configuración…** is off by default, including when upgrading. Enable it and choose **Guardar** to opt into local storage of future completed exchanges. Turning it off stops future saves without deleting saved conversations.

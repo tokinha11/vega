@@ -26,6 +26,7 @@ namespace Vega
         private readonly TextBox ollama;
         private readonly CheckBox saveHistory;
         private readonly CheckBox useMemories;
+        private readonly CheckBox suggestMemories;
 
         public event Action<ChatSettings, ChatSettings> Saved;
 
@@ -122,6 +123,16 @@ namespace Vega
             memories.Children.Add(useMemories);
             memories.Children.Add(Text(memoriesHelp, 12, Muted));
 
+            const string suggestionsHelp = "Después de responder, Vega puede sugerir frases como «Prefiero respuestas breves». "
+                + "Las detecta en este equipo sin otra consulta al modelo. Solo las guarda como recuerdos si aceptas.";
+            suggestMemories = new CheckBox { Content = "_Sugerir recuerdos", IsChecked = settings.SuggestMemories,
+                Foreground = Ink, MinHeight = 32, Margin = new Thickness(0, 4, 0, 0),
+                VerticalContentAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(suggestMemories, "Sugerir recuerdos");
+            AutomationProperties.SetHelpText(suggestMemories, suggestionsHelp);
+            memories.Children.Add(suggestMemories);
+            memories.Children.Add(Text(suggestionsHelp, 12, Muted));
+
             var footer = new StackPanel { Margin = new Thickness(22, 0, 22, 12) };
             footer.Children.Add(Text("Los cambios solo se aplican al guardar.", 12, Muted));
             var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
@@ -153,7 +164,8 @@ namespace Vega
             try
             {
                 saved = new ChatSettings(name.Text, style.Text, (ChatProvider)provider.SelectedItem,
-                    magnitude.Text, ollama.Text, saveHistory.IsChecked == true, useMemories.IsChecked == true);
+                    magnitude.Text, ollama.Text, saveHistory.IsChecked == true, useMemories.IsChecked == true,
+                    suggestMemories.IsChecked == true);
                 store.Save(saved);
             }
             catch (Exception error)

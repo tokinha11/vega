@@ -57,6 +57,8 @@ namespace Vega
         private readonly TextBlock notice = Text("", 14, Ink);
         private readonly StackPanel memoryConfirmation = new StackPanel { Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed };
+        private readonly TextBlock suggestedMemory = Text("", 14, Ink);
+        private readonly ScrollViewer suggestionPreview;
         private readonly Button rejectMemory;
         private readonly Func<MemoryStore> memoryStore;
         private readonly LocalChat chat = new LocalChat();
@@ -64,6 +66,7 @@ namespace Vega
         private HistoryStore historyStore;
         private Guid? appendTarget;
         private bool savePendingTurn;
+        private bool suggestPendingTurn;
         private ChatSettings lastChatSettings;
         private string lastAssistantName;
         private CancellationTokenSource request;
@@ -145,6 +148,13 @@ namespace Vega
             replay.Click += delegate { Speak(); };
             replay.HorizontalAlignment = HorizontalAlignment.Right;
             card.Children.Add(replay);
+            var preview = new StackPanel();
+            preview.Children.Add(Text("¿Guardar este recuerdo?", 12, Muted));
+            preview.Children.Add(suggestedMemory);
+            suggestionPreview = new ScrollViewer { Content = preview, MaxHeight = 64,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Margin = new Thickness(0, 0, 0, 4), Visibility = Visibility.Collapsed };
+            card.Children.Add(suggestionPreview);
             rejectMemory = MakeMemoryButton("No guardar");
             rejectMemory.Click += delegate { CompleteMemory(false); };
             var acceptMemory = MakeMemoryButton("Guardar recuerdo");
@@ -193,7 +203,8 @@ namespace Vega
             {
                 bool streaming = request != null;
                 if (!streaming && speech == null) { Submit(); return; }
-                Stop();
+                if (streaming) Stop();
+                else ReleaseVoice();
                 SetState("ready", streaming ? "Respuesta detenida" : "Respuesta disponible");
             };
             Grid.SetColumn(send, 1);
@@ -246,6 +257,15 @@ namespace Vega
             if (EngineChanged(previous, saved) || EngineChanged(lastChatSettings, saved))
                 NewConversation();
             if (!saved.SaveHistory && (WasSaving(previous) || WasSaving(lastChatSettings))) DetachHistory();
+            if (!saved.SuggestMemories)
+            {
+                suggestPendingTurn = false;
+                if (suggestionPreview.Visibility == Visibility.Visible)
+                {
+                    ClearMemoryConfirmation();
+                    Place(null);
+                }
+            }
             lastChatSettings = saved;
             lastAssistantName = saved.AssistantName;
         }
@@ -347,7 +367,8 @@ namespace Vega
             content.Width = Math.Min(552, work.Width - 2 * Gutter);
             orb.Width = Math.Min(hasAnswer ? 238 : 440, Math.Min(content.Width, work.Height * (hasAnswer ? .42 : .72) * 440 / 382));
             // Keep the viewport still as text arrives, including when a reader scrolls back.
-            answerBody.Height = Math.Max(60, Math.Min(260, work.Height - orb.Width * 382 / 440 - 300));
+            double suggestionSpace = suggestionPreview.Visibility == Visibility.Visible ? suggestionPreview.MaxHeight + 4 : 0;
+            answerBody.Height = Math.Max(60, Math.Min(260, work.Height - orb.Width * 382 / 440 - 300 - suggestionSpace));
             // Flush descendant changes before reading the size cached by the Canvas child.
             if (IsVisible) content.UpdateLayout();
             content.Measure(new Size(content.Width, double.PositiveInfinity));
@@ -445,8 +466,10 @@ namespace Vega
         private void CompleteMemory(bool accepted)
         {
             if (!IsVisible || memoryConfirmation.Visibility != Visibility.Visible) return;
-            string text = query.Text;
+            bool suggested = suggestionPreview.Visibility == Visibility.Visible;
+            string text = suggested ? suggestedMemory.Text : query.Text;
             ClearMemoryConfirmation();
+            if (accepted && suggested) accepted = CanSuggest(lastChatSettings, ReadSettings());
             string outcome = "No se guardó ningún recuerdo.";
             string state = "Recuerdo no guardado";
             if (accepted)
@@ -463,7 +486,7 @@ namespace Vega
                     outcome = "No se pudo guardar el recuerdo. Revisa el acceso o el espacio para recuerdos.";
                 }
             }
-            SetState("ready", state);
+            if (!suggested) SetState("ready", state);
             Place(null);
             ShowNotice(outcome);
             Keyboard.Focus(prompt);
@@ -473,8 +496,16 @@ namespace Vega
         {
             if (memoryConfirmation.Visibility != Visibility.Visible) return;
             memoryConfirmation.Visibility = Visibility.Collapsed;
-            caption.Text = "RECUERDOS PERSONALES";
-            query.Text = "";
+            if (suggestionPreview.Visibility == Visibility.Visible)
+            {
+                suggestionPreview.Visibility = Visibility.Collapsed;
+                suggestedMemory.Text = "";
+            }
+            else
+            {
+                caption.Text = "RECUERDOS PERSONALES";
+                query.Text = "";
+            }
         }
 
         private ChatSettings ReadSettings()
@@ -546,6 +577,7 @@ namespace Vega
             {
                 request = pending;
                 savePendingTurn = settings.SaveHistory;
+                suggestPendingTurn = settings.SuggestMemories;
                 SetState("thinking", "Generando respuesta…");
                 string failure = null;
                 try
@@ -571,21 +603,34 @@ namespace Vega
                     if (!IsVisible || !ReferenceEquals(request, pending)) return;
                     request = null;
                     bool shouldSave = savePendingTurn;
-                    savePendingTurn = false;
+                    bool couldSuggest = suggestPendingTurn;
+                    savePendingTurn = suggestPendingTurn = false;
                     if (failure != null) { ShowIssue(failure); return; }
                     string reply = transcript.Text;
-                    Guid? threadId = shouldSave ? SaveTurn(settings, text, reply) : null;
+                    bool propose = couldSuggest && MemoryCommand.IsSuggestion(text);
+                    var current = shouldSave || propose ? ReadSettings() : null;
+                    Guid? threadId = shouldSave ? SaveTurn(settings, current, text, reply) : null;
                     conversation.Add(text, reply, threadId);
                     replay.Visibility = Visibility.Visible;
+                    if (propose && CanSuggest(settings, current))
+                    {
+                        suggestedMemory.Text = text;
+                        suggestionPreview.Visibility = memoryConfirmation.Visibility = Visibility.Visible;
+                        suggestionPreview.ScrollToTop();
+                    }
                     Place(null);
                     Speak();
                 });
             }
         }
 
-        private Guid? SaveTurn(ChatSettings submitted, string question, string reply)
+        private static bool CanSuggest(ChatSettings submitted, ChatSettings current)
         {
-            var current = ReadSettings();
+            return current != null && current.SuggestMemories && !EngineChanged(submitted, current);
+        }
+
+        private Guid? SaveTurn(ChatSettings submitted, ChatSettings current, string question, string reply)
+        {
             if (current == null)
             {
                 ShowNotice("No se guardó este intercambio: no se pudo leer la configuración.");
@@ -653,7 +698,7 @@ namespace Vega
             ClearMemoryConfirmation();
             var previous = request;
             request = null;
-            savePendingTurn = false;
+            savePendingTurn = suggestPendingTurn = false;
             if (previous != null) previous.Cancel();
             ReleaseVoice();
         }

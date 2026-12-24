@@ -5,6 +5,17 @@ namespace Vega
 {
     internal static class MemoryCommand
     {
+        // Accept one direct statement, not quotations, questions, or compound requests.
+        private static readonly Regex Suggestion = new Regex(
+            @"\A(?:(?:yo +)?(?:prefiero|trabajo +como)|mi +(?:perr[oa]|gat[oa]|mascota) +se +llama)"
+            + @"(?: +(?!(?:y|e|o|u|ni|pero|aunque|si|porque|cuando|que|no|también)\b)[\p{L}\p{M}\p{Nd}]+)+\.?\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal static bool IsSuggestion(string text)
+        {
+            return text.Length <= MemoryStore.MaxTextLength && Suggestion.IsMatch(text);
+        }
+
         internal static bool TryRead(string input, string assistantName, out string text)
         {
             string names = "Vega";

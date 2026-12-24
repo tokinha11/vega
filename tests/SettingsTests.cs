@@ -17,7 +17,8 @@ internal static class SettingsTests
         failed += Run("identity and model IDs round-trip for both engines", delegate { RoundTrip(path); });
         failed += Run("selected engine can have no model", delegate { NoModel(path); });
         failed += Run("system prompt uses the configured name and style", SystemPrompt);
-        Console.WriteLine("{0} passed, {1} failed", 9 - failed, failed);
+        failed += Run("suggestions opt-in round-trips independently", delegate { SuggestMemories(path); });
+        Console.WriteLine("{0} passed, {1} failed", 10 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -99,6 +100,26 @@ internal static class SettingsTests
         loaded = store.Load();
         Equal(false, loaded.UseMemories);
         Equal(true, loaded.SaveHistory);
+    }
+
+    private static void SuggestMemories(string path)
+    {
+        var store = new SettingsStore(path);
+        foreach (var element in new[] { "", "<suggestMemories>yes</suggestMemories>",
+            "<suggestMemories><value>true</value></suggestMemories>", "<suggestMemories>true</suggestMemories>" })
+        {
+            bool expected = element == "<suggestMemories>true</suggestMemories>";
+            var xml = "<settings><provider>Ollama</provider><saveHistory>true</saveHistory>" +
+                "<useMemories>true</useMemories>" + element + "</settings>";
+            File.WriteAllText(path, xml);
+            var loaded = store.Load();
+            Equal(xml, File.ReadAllText(path));
+            Equal(true, loaded.SaveHistory);
+            Equal(true, loaded.UseMemories);
+            store.Save(loaded);
+            var saved = File.ReadAllText(path);
+            Equal(true, saved.Contains("<suggestMemories>" + (expected ? "true" : "false") + "</suggestMemories>"));
+        }
     }
 
     private static void RoundTrip(string path)
