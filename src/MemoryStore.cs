@@ -24,6 +24,9 @@ namespace Vega
         private readonly string path;
         private static long revision;
 
+        internal static event Action<string, Guid> MemorySaved;
+        internal string DatabasePath { get { return path; } }
+
         internal static long Revision { get { return Interlocked.Read(ref revision); } }
 
         public MemoryStore(string path) { this.path = Path.GetFullPath(path); }
@@ -79,6 +82,7 @@ namespace Vega
                 db.Execute("COMMIT");
                 Interlocked.Increment(ref revision);
             }
+            NotifySaved(id);
             return id;
         }
 
@@ -105,8 +109,15 @@ namespace Vega
                 }
                 db.Execute("COMMIT");
                 Interlocked.Increment(ref revision);
-                return true;
             }
+            NotifySaved(id);
+            return true;
+        }
+
+        private void NotifySaved(Guid id)
+        {
+            var saved = MemorySaved;
+            if (saved != null) saved(path, id);
         }
 
         public bool Delete(Guid id)

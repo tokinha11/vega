@@ -25,29 +25,42 @@ namespace Vega
             turns = new Source(historyPath, "turns", "turn_vectors", true, "question", "answer", "thread_id");
         }
 
-        public float[] ReadMemory(Guid id) { return Read(memories, id.ToByteArray()); }
-        public float[] ReadTurn(long id) { return Read(turns, BitConverter.GetBytes(id)); }
+        public float[] ReadMemory(Guid id) { string text; return Read(memories, id.ToByteArray(), false, out text); }
+        public float[] ReadTurn(long id) { string text; return Read(turns, BitConverter.GetBytes(id), false, out text); }
+        public float[] ReadMemory(Guid id, out string text) { return Read(memories, id.ToByteArray(), true, out text); }
+        public float[] ReadTurn(long id, out string text) { return Read(turns, BitConverter.GetBytes(id), true, out text); }
 
         // True if already valid or stored; false if missing, unreadable, or changed during inference.
         // Call only from background indexing. No connection is held while the encoder runs.
-        public bool FillMemory(Guid id, Func<string, float[]> encode) { return Fill(memories, id.ToByteArray(), encode); }
-        public bool FillTurn(long id, Func<string, float[]> encode) { return Fill(turns, BitConverter.GetBytes(id), encode); }
+        public bool FillMemory(Guid id, Func<string, float[]> encode, Action checkActive = null)
+        { return Fill(memories, id.ToByteArray(), encode, false, checkActive); }
+        public bool FillTurn(long id, Func<string, float[]> encode)
+        { return Fill(turns, BitConverter.GetBytes(id), encode, false, null); }
+        public bool FillTurnExcerpt(long id, Func<string, float[]> encode, Action checkActive)
+        { return Fill(turns, BitConverter.GetBytes(id), encode, true, checkActive); }
 
-        private float[] Read(Source source, byte[] key)
+        private float[] Read(Source source, byte[] key, bool includeText, out string text)
         {
+            text = null;
+            byte[][] fields;
+            float[] vector;
             using (var db = OpenExisting(source.Path))
             {
                 if (db == null || !HasTable(db, source.Vectors)) return null;
                 using (var row = Select(db, source, key, " JOIN " + source.Vectors + " v ON v.id = s.id", "v.vector"))
                 {
                     if (!row.Read()) return null;
-                    var fields = ReadFields(row, source);
-                    return fields == null ? null : Decode(row, fields.Length, Entropy(source, key, fields));
+                    fields = ReadFields(row, source);
+                    if (fields == null) return null;
+                    vector = Decode(row, fields.Length, Entropy(source, key, fields));
                 }
             }
+            // Use the same ciphertext snapshot that authenticated the vector, even if the source changed since.
+            if (includeText && vector != null) text = DocumentText(source, fields, true);
+            return vector;
         }
 
-        private bool Fill(Source source, byte[] key, Func<string, float[]> encode)
+        private bool Fill(Source source, byte[] key, Func<string, float[]> encode, bool excerpt, Action checkActive)
         {
             if (encode == null) throw new ArgumentNullException("encode");
             byte[][] fields;
@@ -68,13 +81,14 @@ namespace Vega
                 }
             }
 
-            string text = DocumentText(source, fields);
+            string text = DocumentText(source, fields, excerpt);
             if (text == null) return false;
             var bytes = PackNormalized(encode(text));
             byte[] protectedVector;
             try { protectedVector = ProtectedData.Protect(bytes, entropy, DataProtectionScope.CurrentUser); }
             finally { Array.Clear(bytes, 0, bytes.Length); }
 
+            if (checkActive != null) checkActive();
             using (var db = OpenExisting(source.Path))
             {
                 if (db == null) return false;
@@ -93,6 +107,7 @@ namespace Vega
                     write.Execute();
                 }
                 if (!db.Changed) return false;
+                if (checkActive != null) checkActive();
                 db.Execute("COMMIT");
                 return true;
             }
@@ -141,7 +156,7 @@ namespace Vega
             catch (IOException) { return null; } // A malformed source field is not indexable.
         }
 
-        private static string DocumentText(Source source, byte[][] fields)
+        private static string DocumentText(Source source, byte[][] fields, bool excerpt)
         {
             try
             {
@@ -149,7 +164,8 @@ namespace Vega
                 if (!source.IsTurn)
                     return string.IsNullOrWhiteSpace(first) || first.Length > MemoryStore.MaxTextLength ? null : first;
                 string second = UnprotectText(fields[1]);
-                string text = first.Length == 0 ? second : second.Length == 0 ? first : first + "\n" + second;
+                string text = excerpt ? HistoryStore.SearchExcerpt(first, second) :
+                    first.Length == 0 ? second : second.Length == 0 ? first : first + "\n" + second;
                 return string.IsNullOrWhiteSpace(text) ? null : text;
             }
             catch (CryptographicException) { return null; }

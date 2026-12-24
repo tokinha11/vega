@@ -55,6 +55,9 @@ namespace Vega
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         private readonly string path;
 
+        internal static event Action<string, long> TurnSaved;
+        internal string DatabasePath { get { return path; } }
+
         public HistoryStore(string path)
         {
             this.path = Path.GetFullPath(path);
@@ -136,6 +139,7 @@ namespace Vega
             var reply = Protect(answer, "answer");
             var id = Guid.NewGuid();
             var key = id.ToByteArray();
+            long? turnId;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.Create))
             {
@@ -154,9 +158,10 @@ namespace Vega
                     write.Bind(3, model);
                     write.Execute();
                 }
-                WriteTurn(db, key, prompt, reply);
+                turnId = WriteTurn(db, key, prompt, reply);
                 db.Execute("COMMIT");
             }
+            NotifySaved(turnId);
             return id;
         }
 
@@ -166,13 +171,21 @@ namespace Vega
             var prompt = Protect(question, "question");
             var reply = Protect(answer, "answer");
             if (!Exists()) return false;
+            long? turnId;
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
             {
                 db.Execute("BEGIN IMMEDIATE");
-                bool appended = WriteTurn(db, id.ToByteArray(), prompt, reply);
+                turnId = WriteTurn(db, id.ToByteArray(), prompt, reply);
                 db.Execute("COMMIT");
-                return appended;
             }
+            NotifySaved(turnId);
+            return turnId.HasValue;
+        }
+
+        private void NotifySaved(long? id)
+        {
+            var saved = TurnSaved;
+            if (id.HasValue && saved != null) saved(path, id.Value);
         }
 
         public bool DeleteThread(Guid id)
@@ -187,7 +200,7 @@ namespace Vega
             }
         }
 
-        private static bool WriteTurn(HistoryDatabase db, byte[] key, byte[] question, byte[] answer)
+        private static long? WriteTurn(HistoryDatabase db, byte[] key, byte[] question, byte[] answer)
         {
             using (var insert = db.Prepare("INSERT INTO turns (thread_id, question, answer) " +
                 "SELECT id, ?2, ?3 FROM threads WHERE id = ?1"))
@@ -197,7 +210,7 @@ namespace Vega
                 insert.Bind(3, answer);
                 insert.Execute();
             }
-            if (!db.Changed) return false;
+            if (!db.Changed) return null;
             using (var update = db.Prepare(
                 "UPDATE threads SET updated = ?2, last_turn = last_insert_rowid() WHERE id = ?1"))
             {
@@ -205,7 +218,8 @@ namespace Vega
                 update.Bind(2, DateTime.UtcNow.Ticks);
                 update.Execute();
             }
-            return true;
+            using (var row = db.Prepare("SELECT last_insert_rowid()"))
+                return row.Read() ? (long?)row.Integer(0) : null;
         }
 
         private bool Exists()
@@ -233,6 +247,11 @@ namespace Vega
             catch (DecoderFallbackException) { return null; }
             catch (IOException) { return null; } // Blob rejects missing or malformed fields.
 
+            return SearchExcerpt(question, answer);
+        }
+
+        internal static string SearchExcerpt(string question, string answer)
+        {
             if (question.Length == 0) return Excerpt(answer, MaxSearchTextLength);
             if (answer.Length == 0) return Excerpt(question, MaxSearchTextLength);
             // Reserve room for each side, giving unused space to the other.
