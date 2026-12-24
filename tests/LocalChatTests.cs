@@ -29,7 +29,9 @@ internal static class LocalChatTests
             MagnitudeHistory, OllamaHistory, MagnitudeMemories, OllamaMemories, EmptyMemories,
             RejectUnsupportedInputs, ReportUnavailable, ReportMissingModel, RejectRedirect,
             RejectMalformedOrIncompleteStream, RejectCloudAlias, RejectUnverifiedModel,
-            CancelBeforeRequest, CancelOllamaPreflight, CancelOpenStream
+            CancelBeforeRequest, CancelOllamaPreflight, CancelOpenStream,
+            ScoreBatch, RejectEmbeddingInputs, RejectEmbeddingPreflight, RejectEmbeddingResponse,
+            RejectOversizedEmbedding, CancelEmbedding
         };
         int passed = 0;
         foreach (Action test in tests)
@@ -257,6 +259,162 @@ internal static class LocalChatTests
             }
             finally { stop.TrySetResult(true); }
             server.Completion.GetAwaiter().GetResult();
+        }
+    }
+
+    private const string BadEmbedding = "Ollama no devolvió vectores locales válidos.";
+
+    private static void ScoreBatch()
+    {
+        string query = new string('¿', 500);
+        var texts = new string[16];
+        var vectors = new StringBuilder("{\"embeddings\":[[3e300,4e300]");
+        double[] expected = { 1, -1, 0, 0.6 };
+        string[] rows = { "[3e-300,4e-300]", "[-3,-4]", "[-4,3]", "[2,0]" };
+        for (int i = 0; i < texts.Length; i++)
+        {
+            texts[i] = i + new string('é', i < 10 ? 499 : 498);
+            vectors.Append(',').Append(rows[i % rows.Length]);
+        }
+        using (var server = new FakeServer(delegate(NetworkStream wire, string headers, string body)
+        {
+            Equal("POST /api/embed HTTP/1.1", headers.Split('\n')[0]);
+            var json = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(body);
+            Equal("model", json["model"]);
+            Equal("1m", json["keep_alive"]);
+            var input = (System.Collections.ArrayList)json["input"];
+            Equal(17, input.Count);
+            Equal(query, input[0]);
+            for (int i = 0; i < texts.Length; i++) Equal(texts[i], input[i + 1]);
+            Send(wire, "200 OK", vectors.ToString() + "]}", "", "application/json");
+            return Task.FromResult(0);
+        }, true))
+        {
+            var request = Client(server, 11434, "/api/embed").ScoreAsync(" model ", query, texts, CancellationToken.None);
+            WaitForRequest(server, request);
+            server.Completion.GetAwaiter().GetResult();
+            double[] scores = request.GetAwaiter().GetResult();
+            Equal(texts.Length, scores.Length);
+            for (int i = 0; i < scores.Length; i++)
+                Equal(true, Math.Abs(expected[i % expected.Length] - scores[i]) < 1e-12);
+        }
+    }
+
+    private static void RejectEmbeddingInputs()
+    {
+        var client = UncalledClient();
+        var texts = new[] { "texto" };
+        Error(CloudModel, delegate { client.ScoreAsync("remote:cloud", "q", texts, CancellationToken.None).GetAwaiter().GetResult(); });
+        foreach (var input in new[] { Tuple.Create(new string('q', 501), texts),
+            Tuple.Create("q", new string[17]), Tuple.Create("q", new[] { new string('t', 501) }),
+            Tuple.Create("q", new string[] { null }), Tuple.Create("q", (string[])null), Tuple.Create((string)null, texts) })
+        {
+            try { client.ScoreAsync("model", input.Item1, input.Item2, CancellationToken.None).GetAwaiter().GetResult(); }
+            catch (ArgumentException) { continue; }
+            throw new Exception("Expected invalid batch to fail before any request");
+        }
+        Equal(0, client.ScoreAsync("model", "q", new string[0], CancellationToken.None).GetAwaiter().GetResult().Length);
+    }
+
+    private static void RejectEmbeddingPreflight()
+    {
+        foreach (var item in new[] { Tuple.Create("{\"remote_host\":\"https://ollama.com\"," + LocalMetadata + "}", CloudModel),
+            Tuple.Create("{}", UnverifiedModel) })
+        using (var server = new FakeServer(delegate(NetworkStream wire, string headers, string body)
+        {
+            CheckShow(headers, body, "model");
+            Send(wire, "200 OK", item.Item1, "", "application/json");
+            return Task.FromResult(0);
+        }))
+        {
+            var request = Client(server, 11434, "/api/show").ScoreAsync("model", "q", new[] { "texto" }, CancellationToken.None);
+            Error(item.Item2, delegate { WaitForRequest(server, request); });
+            server.Completion.GetAwaiter().GetResult();
+        }
+    }
+
+    private static void RejectEmbeddingResponse()
+    {
+        foreach (string body in new[] { "not json", "{}", "{\"embeddings\":[[1]]}",
+            "{\"embeddings\":[[1],[1],[1]]}", "{\"embeddings\":[[],[]]}", "{\"embeddings\":[[1],[1,2]]}",
+            "{\"embeddings\":[[0],[1]]}", "{\"embeddings\":[[1],[0]]}",
+            "{\"embeddings\":[[1],[\"1\"]]}", "{\"embeddings\":[[1],[1e999]]}", "{\"embeddings\":[[1],null]}" })
+            EmbeddingResponseError("200 OK", body, "", BadEmbedding);
+        EmbeddingResponseError("307 Temporary Redirect", "", "Location: http://127.0.0.1:1/otro\r\n",
+            "Ollama intentó redirigir la solicitud. Revisa la configuración del servidor local.");
+    }
+
+    private static void EmbeddingResponseError(string status, string body, string headers, string message)
+    {
+        using (var server = new FakeServer(delegate(NetworkStream wire, string requestHeaders, string requestBody)
+        {
+            Send(wire, status, body, headers, "application/json");
+            return Task.FromResult(0);
+        }, true))
+        {
+            var request = Client(server, 11434, "/api/embed").ScoreAsync("model", "q", new[] { "texto" }, CancellationToken.None);
+            Error(message, delegate { WaitForRequest(server, request); });
+            server.Completion.GetAwaiter().GetResult();
+        }
+    }
+
+    private static void RejectOversizedEmbedding()
+    {
+        EmbeddingResponseError("200 OK", "", "Content-Length: 2097153\r\n", BadEmbedding);
+        using (var server = new FakeServer(delegate(NetworkStream wire, string headers, string body)
+        {
+            StartChunks(wire, "application/json");
+            SendChunk(wire, new string(' ', 2097153));
+            ExpectDisconnect(wire);
+            return Task.FromResult(0);
+        }, true))
+        {
+            var request = Client(server, 11434, "/api/embed").ScoreAsync("model", "q", new[] { "texto" }, CancellationToken.None);
+            Error(BadEmbedding, delegate { WaitForRequest(server, request); });
+            server.Completion.GetAwaiter().GetResult();
+        }
+    }
+
+    private static void CancelEmbedding()
+    {
+        using (var cancel = new CancellationTokenSource())
+        {
+            cancel.Cancel();
+            Canceled(cancel.Token, delegate {
+                UncalledClient().ScoreAsync("model", "q", new[] { "texto" }, cancel.Token).GetAwaiter().GetResult();
+            });
+        }
+        foreach (string path in new[] { "/api/show", "/api/embed" })
+        {
+            var started = new TaskCompletionSource<bool>();
+            using (var cancel = new CancellationTokenSource())
+            using (var server = new FakeServer(delegate(NetworkStream wire, string headers, string body)
+            {
+                Equal("POST " + path + " HTTP/1.1", headers.Split('\n')[0]);
+                StartChunks(wire, "application/json");
+                SendChunk(wire, "{");
+                started.TrySetResult(true);
+                ExpectDisconnect(wire);
+                return Task.FromResult(0);
+            }, path == "/api/embed"))
+            {
+                var request = Client(server, 11434, path).ScoreAsync("model", "q", new[] { "texto" }, cancel.Token);
+                Equal(started.Task, Task.WhenAny(started.Task, request, server.Completion, Task.Delay(3000)).GetAwaiter().GetResult());
+                cancel.Cancel();
+                Canceled(cancel.Token, delegate { WaitForRequest(server, request); });
+                server.Completion.GetAwaiter().GetResult();
+            }
+        }
+    }
+
+    private static void ExpectDisconnect(NetworkStream wire)
+    {
+        wire.ReadTimeout = 3000;
+        try { Equal(-1, wire.ReadByte()); }
+        catch (IOException ex)
+        {
+            var socket = ex.InnerException as SocketException;
+            if (socket == null || socket.SocketErrorCode != SocketError.ConnectionReset) throw;
         }
     }
 
