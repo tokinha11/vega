@@ -1139,10 +1139,14 @@ internal static class OverlayTests
                     EnableSearch(true);
                     LocalChat.Scorer = (m, q, texts, token) =>
                     {
+                        // Settings were valid at submission but become unreadable during retrieval.
+                        SettingsStore.Error = new IOException();
                         token.Register(() => { canceled.Set(); release.Wait(3000); callbackDone.Set(); });
                         return late.Task;
                     };
                     AssertDeadline(w, "buscador lento");
+                    Equal(true, SettingsStore.Error is IOException);
+                    SettingsStore.Error = null;
                     Equal(1, LocalChat.ScoreCalls);
                     Wait(() => canceled.IsSet);
                     Equal(false, callbackDone.IsSet);

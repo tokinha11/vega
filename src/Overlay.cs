@@ -601,12 +601,15 @@ namespace Vega
                             string[] matches = await RetrieveAsync(model, text, pending.Token);
                             if (!IsVisible || pending.IsCancellationRequested || !ReferenceEquals(request, pending)) return;
 
-                            var current = ReadSettings();
-                            if (current == null || EngineChanged(settings, current))
-                                throw new InvalidOperationException("La configuración cambió o no se pudo leer. Revisa el modelo activo e inténtalo de nuevo.");
-                            if (current.AutoSearch && string.Equals(model, current.EmbeddingModel, StringComparison.Ordinal) &&
-                                revision == searchRevision && memories == MemoryStore.Revision)
-                                personalMemories = matches;
+                            if (matches != null && matches.Length != 0)
+                            {
+                                var current = ReadSettings();
+                                if (current == null || EngineChanged(settings, current))
+                                    throw new InvalidOperationException("La configuración cambió o no se pudo leer. Revisa el modelo activo e inténtalo de nuevo.");
+                                if (current.AutoSearch && string.Equals(model, current.EmbeddingModel, StringComparison.Ordinal) &&
+                                    revision == searchRevision && memories == MemoryStore.Revision)
+                                    personalMemories = matches;
+                            }
                         }
                     }
                     // Search excerpts use the same untrusted user-message transport as personal memories.
