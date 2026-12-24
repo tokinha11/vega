@@ -65,6 +65,7 @@ namespace Vega
             {
                 SettingsWindow settings = null;
                 MemoriesWindow memories = null;
+                SearchWindow search = null;
                 menu.Items.Add("Invocar a Vega", null, delegate { invoke(); });
                 menu.Items.Add("Nueva conversación", null, delegate { overlay.NewConversation(); });
                 menu.Items.Add("Historial…", null, delegate {
@@ -94,6 +95,16 @@ namespace Vega
                     else memories.RefreshMemories();
                     if (memories.WindowState == WindowState.Minimized) memories.WindowState = WindowState.Normal;
                     memories.Activate();
+                });
+                menu.Items.Add("Buscar en memoria…", null, delegate {
+                    if (search == null)
+                    {
+                        search = new SearchWindow();
+                        search.Closed += delegate { search = null; };
+                        search.Show();
+                    }
+                    if (search.WindowState == WindowState.Minimized) search.WindowState = WindowState.Normal;
+                    search.Activate();
                 });
                 menu.Items.Add("Configuración…", null, delegate {
                     if (history != null) history.Close();
