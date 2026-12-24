@@ -35,8 +35,23 @@ namespace Vega
         public string FirstQuestion { get; private set; }
     }
 
+    internal sealed class HistoryPassage
+    {
+        public HistoryPassage(long id, string text)
+        {
+            Id = id;
+            Text = text;
+        }
+
+        public long Id { get; private set; }
+        // Null when either field is unreadable; the turn ID still advances the cursor.
+        public string Text { get; private set; }
+    }
+
     internal sealed class HistoryStore
     {
+        private const int MaxSearchPageSize = 32;
+        private const int MaxSearchTextLength = 500;
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         private readonly string path;
 
@@ -69,6 +84,24 @@ namespace Vega
                         query.Integer(3) != 0 ? null : UnprotectPreview(query.Blob(2))));
             }
             return threads.ToArray();
+        }
+
+        public HistoryPassage[] ReadSearchPage(long? beforeId, int limit)
+        {
+            if (limit <= 0) throw new ArgumentOutOfRangeException("limit");
+            if (!Exists()) return new HistoryPassage[0];
+            var passages = new List<HistoryPassage>();
+            // Use the rowid (id) range directly, even if the cursor turn has been deleted.
+            using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+            using (var query = db.Prepare("SELECT id, question, answer FROM turns " +
+                (beforeId.HasValue ? "WHERE id < ?2 " : "") + "ORDER BY id DESC LIMIT ?1"))
+            {
+                query.Bind(1, Math.Min(limit, MaxSearchPageSize));
+                if (beforeId.HasValue) query.Bind(2, beforeId.Value);
+                while (query.Read())
+                    passages.Add(new HistoryPassage(query.Integer(0), ReadSearchText(query)));
+            }
+            return passages.ToArray();
         }
 
         public HistoryThread ReadThread(Guid id)
@@ -186,6 +219,33 @@ namespace Vega
         {
             if (value == null) throw new ArgumentNullException(parameter);
             return ProtectedData.Protect(Utf8.GetBytes(value), null, DataProtectionScope.CurrentUser);
+        }
+
+        private static string ReadSearchText(HistoryDatabase.Statement turn)
+        {
+            string question, answer;
+            try
+            {
+                question = Unprotect(turn.Blob(1));
+                answer = Unprotect(turn.Blob(2));
+            }
+            catch (CryptographicException) { return null; }
+            catch (DecoderFallbackException) { return null; }
+            catch (IOException) { return null; } // Blob rejects missing or malformed fields.
+
+            if (question.Length == 0) return Excerpt(answer, MaxSearchTextLength);
+            if (answer.Length == 0) return Excerpt(question, MaxSearchTextLength);
+            // Reserve room for each side, giving unused space to the other.
+            int budget = MaxSearchTextLength - 1; // Newline between question and answer.
+            question = Excerpt(question, budget - Math.Min(answer.Length, budget / 2));
+            return question + "\n" + Excerpt(answer, budget - question.Length);
+        }
+
+        private static string Excerpt(string value, int limit)
+        {
+            if (value.Length <= limit) return value;
+            if (char.IsHighSurrogate(value[limit - 1])) limit--;
+            return value.Substring(0, limit);
         }
 
         private static string UnprotectPreview(byte[] value)

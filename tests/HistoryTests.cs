@@ -25,8 +25,11 @@ internal static class HistoryTests
             + Run("unreadable preview leaves both threads listed and permits selective deletion", delegate { UnreadablePreview(root, false); })
             + Run("empty preview blob leaves both threads listed and permits selective deletion", delegate { UnreadablePreview(root, true); })
             + Run("list recovers a hot journal without a new save", delegate { Recover(root, true); })
-            + Run("thread read recovers a hot journal without a new save", delegate { Recover(root, false); });
-        Console.WriteLine("{0} passed, {1} failed", 9 - failed, failed);
+            + Run("thread read recovers a hot journal without a new save", delegate { Recover(root, false); })
+            + Run("search pages by newest turn and survives deletion of the cursor", delegate { SearchPages(root); })
+            + Run("search bounds pages and keeps both Unicode excerpts", delegate { SearchLimits(root); })
+            + Run("unreadable search turns retain their IDs without blocking older results", delegate { SearchUnreadable(root); });
+        Console.WriteLine("{0} passed, {1} failed", 12 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -37,6 +40,7 @@ internal static class HistoryTests
         Guid id = Guid.NewGuid();
         Equal(0, store.ListThreads().Length);
         Equal(null, store.ReadThread(id));
+        Equal(0, store.ReadSearchPage(null, 1).Length);
         Equal(false, store.AppendTurn(id, "question", "answer"));
         Equal(false, store.DeleteThread(id));
         Equal(false, Directory.Exists(directory));
@@ -137,6 +141,7 @@ internal static class HistoryTests
         using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
             Throws<IOException>(delegate { store.ListThreads(); });
+            Throws<IOException>(delegate { store.ReadSearchPage(null, 1); });
             Throws<IOException>(delegate { store.AppendTurn(id, "blocked", "blocked answer"); });
         }
         store = new HistoryStore(path);
@@ -216,6 +221,87 @@ internal static class HistoryTests
         Equal(1, thread.Turns.Length);
         Equal(Tuple.Create("committed question", "committed answer"), thread.Turns[0]);
         Equal(false, File.Exists(journal));
+    }
+
+    private static void SearchPages(string root)
+    {
+        var store = new HistoryStore(Path.Combine(root, "search-pages.sqlite3"));
+        Guid older = store.CreateThread(ChatProvider.Ollama, "one", "first question", "first answer");
+        Guid removed = store.CreateThread(ChatProvider.Magnitude, "two", "second question", "second answer");
+        Equal(true, store.AppendTurn(older, "third question", "third answer"));
+        var first = store.ReadSearchPage(null, 2);
+        Equal(2, first.Length);
+        Equal("third question\nthird answer", first[0].Text);
+        Equal("second question\nsecond answer", first[1].Text);
+        Equal(true, first[0].Id > first[1].Id);
+        Equal(1, store.ReadSearchPage(first[1].Id, 2).Length);
+
+        Equal(true, store.DeleteThread(removed));
+        Equal(true, store.AppendTurn(older, "new question", "new answer"));
+        var next = store.ReadSearchPage(first[1].Id, 2);
+        Equal(1, next.Length);
+        Equal("first question\nfirst answer", next[0].Text);
+        Equal(true, next[0].Id < first[1].Id);
+        Equal(0, store.ReadSearchPage(next[0].Id, 2).Length);
+        var refreshed = store.ReadSearchPage(null, 4);
+        Equal(3, refreshed.Length);
+        Equal("new question\nnew answer", refreshed[0].Text);
+        Equal(first[0].Id, refreshed[1].Id);
+        Equal(next[0].Id, refreshed[2].Id);
+    }
+
+    private static void SearchLimits(string root)
+    {
+        var store = new HistoryStore(Path.Combine(root, "search-limits.sqlite3"));
+        Guid id = store.CreateThread(ChatProvider.Ollama, "one", "q", "a");
+        for (int i = 0; i < 31; i++) Equal(true, store.AppendTurn(id, "q", "a"));
+        string question = new string('q', 249);
+        string answer = new string('a', 249);
+        Equal(true, store.AppendTurn(id, question + "😀long question", answer + "😀long reply"));
+        Equal(true, store.AppendTurn(id, "q", new string('a', 498) + "long reply"));
+        Throws<ArgumentOutOfRangeException>(delegate { store.ReadSearchPage(null, 0); });
+        Throws<ArgumentOutOfRangeException>(delegate { store.ReadSearchPage(null, -1); });
+
+        var page = store.ReadSearchPage(null, int.MaxValue);
+        Equal(32, page.Length);
+        Equal("q\n" + new string('a', 498), page[0].Text);
+        Equal(question + "\n" + answer, page[1].Text);
+        Equal(2, store.ReadSearchPage(page[31].Id, 32).Length);
+        Equal(34, store.ReadThread(id).Turns.Length);
+    }
+
+    private static void SearchUnreadable(string root)
+    {
+        string path = Path.Combine(root, "search-unreadable.sqlite3");
+        var store = new HistoryStore(path);
+        store.CreateThread(ChatProvider.Ollama, "one", "readable", "reply");
+        Guid badAnswer = store.CreateThread(ChatProvider.Ollama, "one", "question", "damaged");
+        Guid badQuestion = store.CreateThread(ChatProvider.Ollama, "one", "damaged", "reply");
+        var original = store.ReadSearchPage(null, 3);
+        using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+        {
+            using (var update = db.Prepare("UPDATE turns SET answer = X'00' WHERE thread_id = ?1"))
+            {
+                update.Bind(1, badAnswer.ToByteArray());
+                update.Execute();
+            }
+            using (var update = db.Prepare("UPDATE turns SET question = X'' WHERE thread_id = ?1"))
+            {
+                update.Bind(1, badQuestion.ToByteArray());
+                update.Execute();
+            }
+        }
+
+        var page = store.ReadSearchPage(null, 2);
+        Equal(2, page.Length);
+        Equal(original[0].Id, page[0].Id);
+        Equal(original[1].Id, page[1].Id);
+        Equal(null, page[0].Text);
+        Equal(null, page[1].Text);
+        var next = store.ReadSearchPage(page[1].Id, 2);
+        Equal(1, next.Length);
+        Equal(original[2].Id, next[0].Id);
+        Equal("readable\nreply", next[0].Text);
     }
 
     private static void LeaveHotJournal(string path)
