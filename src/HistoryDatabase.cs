@@ -53,10 +53,18 @@ namespace Vega
             handle = IntPtr.Zero;
         }
 
+        internal sealed class ContentionException : IOException
+        {
+            internal ContentionException(string message) : base(message) { }
+        }
+
         private static void Check(int result, int expected)
         {
-            if (result != expected)
-                throw new IOException("No se pudo acceder al historial de Vega (SQLite " + result + ").");
+            if (result == expected) return;
+            string message = "No se pudo acceder al historial de Vega (SQLite " + result + ").";
+            int primary = result & 0xff; // SQLite extended results retain their primary code here.
+            if (primary == 5 || primary == 6) throw new ContentionException(message); // BUSY or LOCKED
+            throw new IOException(message);
         }
 
         internal sealed class Statement : IDisposable

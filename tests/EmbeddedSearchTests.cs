@@ -19,6 +19,8 @@ internal static class EmbeddedSearchTests
 {
     private const string Warming = "La búsqueda semántica integrada aún se está preparando.";
     private const string Unavailable = "No se pudo iniciar la búsqueda semántica integrada. Ejecuta setup-embeddings.cmd.";
+    private const string IndexBusy = "La base de datos de búsqueda semántica integrada está ocupada. Inténtalo de nuevo.";
+    private const string IndexError = "No se pudo actualizar el índice de búsqueda semántica integrada.";
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
     private static int passed;
 
@@ -36,6 +38,9 @@ internal static class EmbeddedSearchTests
                 Stale(args[0]);
                 Disposal(args[0]);
                 CommitCancellation(args[0]);
+                Contention(args[0]);
+                BackfillContention(args[0]);
+                ModelFailureIsNotContention(args[0]);
             }
             Console.WriteLine("Passed: " + passed);
             return 0;
@@ -241,6 +246,113 @@ internal static class EmbeddedSearchTests
         Require(index.ReadMemory(id) == null && f.Memories.List()[0].Text == "alto pendiente",
             "Cancelled commit persisted a vector or changed its source");
         Pass("cancellation at commit rolls back the vector without changing its source");
+    }
+
+    private static void Contention(string root)
+    {
+        var f = new Fixture(root, "contention");
+        f.Memories.Add("alto guardado");
+        using (var entered = new ManualResetEventSlim())
+        using (var release = new ManualResetEventSlim())
+        using (var search = f.Open())
+        {
+            Expect(Ready(search), "Recuerdo: alto guardado");
+            int attempts = 0;
+            f.BeforeEncode = (text, query, token) => {
+                if (!query && text == "medio pendiente" && Interlocked.Increment(ref attempts) == 1)
+                {
+                    entered.Set();
+                    Wait(release);
+                }
+            };
+            f.Memories.Add("medio pendiente");
+            try
+            {
+                Wait(entered);
+                using (var writer = HoldWriter(f))
+                {
+                    release.Set();
+                    WaitFor(() => {
+                        if (Volatile.Read(ref attempts) > 1) return true;
+                        Expect(Find(search), "Recuerdo: alto guardado");
+                        return false;
+                    });
+                    writer.Execute("ROLLBACK");
+                }
+            }
+            finally { release.Set(); }
+            WaitFor(() => Has(search, "Recuerdo: medio pendiente"));
+            f.Memories.Add("alto posterior");
+            WaitFor(() => Has(search, "Recuerdo: alto posterior"));
+            Expect(Find(search), "Recuerdo: alto guardado", "Recuerdo: alto posterior", "Recuerdo: medio pendiente");
+            Require(f.Documents == Volatile.Read(ref attempts) + 2 && f.Loads == 1, "Contention re-encoded committed work or reloaded the encoder");
+        }
+        f.WaitDisposed();
+        Pass("transient SQLite write contention preserves saved results and queued changes");
+    }
+
+    private static void BackfillContention(string root)
+    {
+        var f = new Fixture(root, "busy-backfill");
+        f.Memories.Add("alto ya indexado");
+        f.Memories.Add("medio backfill");
+        int committed = 0, pending = 0;
+        using (var entered = new ManualResetEventSlim())
+        using (var release = new ManualResetEventSlim())
+        {
+            f.BeforeEncode = (text, query, token) => {
+                if (query) return;
+                if (text == "alto ya indexado") Interlocked.Increment(ref committed);
+                else if (Interlocked.Increment(ref pending) == 1) { entered.Set(); Wait(release); }
+            };
+            using (var search = f.Open())
+            {
+                try
+                {
+                    Wait(entered);
+                    using (var writer = HoldWriter(f))
+                    {
+                        release.Set();
+                        WaitFor(() => {
+                            string error = Error(search);
+                            if (error == Warming) return false;
+                            Require(error == IndexBusy, "Persistent lock did not pause backfill: " + error);
+                            return true;
+                        });
+                        int attempts = Volatile.Read(ref pending);
+                        Require(attempts >= 4 && attempts <= 5 && f.Queries == 0, "Backfill did not pause after bounded retries");
+                        writer.Execute("ROLLBACK");
+                    }
+                }
+                finally { release.Set(); }
+                Expect(Ready(search), "Recuerdo: alto ya indexado", "Recuerdo: medio backfill");
+                Require(committed == 1 && f.Loads == 1, "Backfill repeated committed inference or reloaded the encoder");
+            }
+        }
+        f.WaitDisposed();
+        Pass("persistent lock pauses startup; a later lookup resumes pending backfill without re-encoding committed work");
+    }
+
+    private static void ModelFailureIsNotContention(string root)
+    {
+        var f = new Fixture(root, "model-failure");
+        f.Memories.Add("alto inválido");
+        f.BeforeEncode = (text, query, token) => { throw new System.IO.IOException("No se pudo acceder al historial de Vega (SQLite 5)."); };
+        using (var search = f.Open())
+        {
+            WaitFor(() => Error(search) == IndexError);
+            f.Memories.Add("medio posterior");
+            Require(Error(search) == IndexError && f.Documents == 1 && f.Queries == 0, "Retried a model error based on its text");
+        }
+        f.WaitDisposed();
+        Pass("a model error is not retried even if its message resembles SQLite");
+    }
+
+    private static Vega.HistoryDatabase HoldWriter(Fixture f)
+    {
+        var writer = new Vega.HistoryDatabase(f.Memories.DatabasePath, Vega.HistoryDatabase.Access.ReadWrite);
+        try { writer.Execute("BEGIN IMMEDIATE"); return writer; }
+        catch { writer.Dispose(); throw; }
     }
 
     private sealed class Fixture

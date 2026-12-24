@@ -17,10 +17,12 @@ namespace Vega
         private const string Warming = "La búsqueda semántica integrada aún se está preparando.";
         private const string Unavailable = "No se pudo iniciar la búsqueda semántica integrada. Ejecuta setup-embeddings.cmd.";
         private const string IndexError = "No se pudo actualizar el índice de búsqueda semántica integrada.";
+        private const string IndexBusy = "La base de datos de búsqueda semántica integrada está ocupada. Inténtalo de nuevo.";
         private const string Disabled = "La búsqueda semántica integrada está desactivada.";
         private const double RelevanceFloor = 0.30;
         private const int PageSize = 32;
         private const int AutomaticTurns = 16;
+        private static readonly int[] ContentionDelays = { 25, 50, 100 }; // ms between background attempts
         private readonly MemoryStore memories;
         private readonly HistoryStore history;
         private readonly VectorIndex index;
@@ -34,6 +36,7 @@ namespace Vega
         private IDisposable encoder;
         private Func<string, bool, CancellationToken, float[]> encode;
         private bool draining;
+        private bool savedDuringPass;
         private volatile bool ready;
         private volatile InvalidOperationException failure;
         private int disposed;
@@ -47,8 +50,7 @@ namespace Vega
             {
                 MemoryStore.MemorySaved += OnMemorySaved;
                 HistoryStore.TurnSaved += OnTurnSaved;
-                draining = true;
-                Task.Run(() => Drain(true));
+                StartDrain();
             }
         }
 
@@ -62,9 +64,14 @@ namespace Vega
                     throw new InvalidOperationException("La consulta de búsqueda supera las 500 unidades UTF-16.");
                 if (Volatile.Read(ref disposed) != 0)
                     throw new InvalidOperationException(Disabled);
-                var error = failure;
-                if (error != null) throw error;
-                if (!ready) throw new InvalidOperationException(Warming);
+                lock (queueGate)
+                {
+                    var error = failure;
+                    if (error != null) throw error;
+                    bool paused = !draining;
+                    if (!ready || queuedMemories.Count != 0 || queuedTurns.Count != 0) StartDrain();
+                    if (!ready) throw new InvalidOperationException(paused ? IndexBusy : Warming);
+                }
                 using (var linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token))
                 {
                     try
@@ -73,6 +80,7 @@ namespace Vega
                         try { return Rank(Encode(prompt, true, linked.Token), automatic, linked.Token); }
                         finally { operation.Release(); }
                     }
+                    catch (HistoryDatabase.ContentionException error) { throw new InvalidOperationException(IndexBusy, error); }
                     catch (OperationCanceledException)
                     {
                         token.ThrowIfCancellationRequested();
@@ -152,6 +160,7 @@ namespace Vega
             {
                 if (Volatile.Read(ref disposed) != 0 || failure != null) return;
                 queuedMemories.Add(id);
+                savedDuringPass = true;
                 StartDrain();
             }
         }
@@ -163,6 +172,7 @@ namespace Vega
             {
                 if (Volatile.Read(ref disposed) != 0 || failure != null) return;
                 queuedTurns.Add(id);
+                savedDuringPass = true;
                 StartDrain();
             }
         }
@@ -172,52 +182,90 @@ namespace Vega
         {
             if (draining) return;
             draining = true;
-            Task.Run(() => Drain(false));
+            Task.Run((Func<Task>)DrainAsync);
         }
 
-        private void Drain(bool initialize)
+        private async Task DrainAsync()
         {
             var token = lifetime.Token;
             try
             {
-                if (initialize)
-                {
-                    LoadEncoder(token);
-                    CheckActive(token);
-                    foreach (var memory in memories.List()) FillMemory(memory.Id, token);
-                    foreach (long id in TurnIds(false, token)) FillTurn(id, token);
-                    ready = true;
-                }
+                if (encoder == null) LoadEncoder(token);
+                int retries = 0;
                 while (true)
                 {
-                    CheckActive(token);
-                    Guid? memory = null;
-                    long turn = 0;
-                    lock (queueGate)
+                    lock (queueGate) savedDuringPass = false;
+                    try
                     {
-                        if (queuedMemories.Count != 0)
+                        if (!ready)
                         {
-                            memory = queuedMemories.First();
-                            queuedMemories.Remove(memory.Value);
+                            CheckActive(token);
+                            // On a restarted backfill Fill skips vectors that already committed.
+                            foreach (var memory in memories.List()) FillMemory(memory.Id, token);
+                            foreach (long id in TurnIds(false, token)) FillTurn(id, token);
+                            ready = true;
+                            retries = 0;
                         }
-                        else if (queuedTurns.Count != 0)
+                        DrainSaves(token, ref retries);
+                        return;
+                    }
+                    catch (HistoryDatabase.ContentionException)
+                    {
+                        lock (queueGate)
                         {
-                            turn = queuedTurns.First();
-                            queuedTurns.Remove(turn);
-                        }
-                        else
-                        {
-                            draining = false;
-                            return;
+                            if (retries == ContentionDelays.Length)
+                            {
+                                // Park until a save or lookup asks for another pass. Don't lose a save
+                                // that arrived while the last attempt was unwinding.
+                                if (!savedDuringPass) { draining = false; return; }
+                                retries = 0;
+                            }
                         }
                     }
-                    if (memory.HasValue) FillMemory(memory.Value, token); else FillTurn(turn, token);
+                    await Task.Delay(ContentionDelays[retries++], token).ConfigureAwait(false);
                 }
             }
             catch (Exception error)
             {
                 if (Volatile.Read(ref disposed) == 0)
                     failure = new InvalidOperationException(encoder == null ? Unavailable : IndexError, error);
+            }
+        }
+
+        private void DrainSaves(CancellationToken token, ref int retries)
+        {
+            while (true)
+            {
+                CheckActive(token);
+                Guid? memory = null;
+                long turn = 0;
+                lock (queueGate)
+                {
+                    if (queuedMemories.Count != 0)
+                    {
+                        memory = queuedMemories.First();
+                        queuedMemories.Remove(memory.Value);
+                    }
+                    else if (queuedTurns.Count != 0)
+                    {
+                        turn = queuedTurns.First();
+                        queuedTurns.Remove(turn);
+                    }
+                    else { draining = false; return; }
+                }
+                try
+                {
+                    if (memory.HasValue) FillMemory(memory.Value, token); else FillTurn(turn, token);
+                    retries = 0;
+                }
+                catch (HistoryDatabase.ContentionException)
+                {
+                    lock (queueGate)
+                    {
+                        if (memory.HasValue) queuedMemories.Add(memory.Value); else queuedTurns.Add(turn);
+                    }
+                    throw;
+                }
             }
         }
 
