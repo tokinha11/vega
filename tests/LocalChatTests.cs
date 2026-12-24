@@ -282,6 +282,7 @@ internal static class LocalChatTests
             var json = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(body);
             Equal("model", json["model"]);
             Equal("1m", json["keep_alive"]);
+            Equal(false, json["truncate"]);
             var input = (System.Collections.ArrayList)json["input"];
             Equal(17, input.Count);
             Equal(query, input[0]);

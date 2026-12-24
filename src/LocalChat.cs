@@ -49,7 +49,7 @@ namespace Vega
             await VerifyOllamaModelAsync(model, json, token, MaxEmbeddingResponseBytes).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var endpoint = new Uri("http://127.0.0.1:11434/api/embed");
-            byte[] body = Encoding.UTF8.GetBytes(json.Serialize(new { model = model, input = input, keep_alive = "1m" }));
+            byte[] body = Encoding.UTF8.GetBytes(json.Serialize(new { model = model, input = input, truncate = false, keep_alive = "1m" }));
             var request = PostRequest(endpoint, "Ollama", "application/json", body.Length, token);
             IDictionary<string, object> result;
             using (token.Register(request.Abort))
