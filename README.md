@@ -26,7 +26,7 @@ If Vega cannot read its settings, text that is not recognized as a memory comman
 
 Right-click the Vega tray icon and choose **Recuerdos…** to view, edit or delete individual memories. Select **Editar** then **Guardar** to change one, or **Eliminar…** and confirm to remove it. This window does not send anything to a model. Vega keeps up to 32 entries of 500 UTF-16 units each, separately from chat history, in `%LOCALAPPDATA%\Vega\memories.sqlite3`. Windows DPAPI protects the text for your Windows user, not from other software running as you. Deleting a memory does not remove copies in previous replies or backups.
 
-**Configuración… → Usar recuerdos** is independent of **Guardar historial** and off by default. When enabled, each question includes all saved personal memories as context for the selected local model, including in new conversations and after engine changes. Only enable it with a trusted engine. Turning it off stops adding the memory list, but does not erase facts already quoted in a conversation or logged by an engine.
+**Configuración… → Usar recuerdos** is independent of **Guardar historial** and off by default. When enabled without automatic search, each question includes all saved personal memories as context for the selected local model, including in new conversations and after engine changes. Only enable it with a trusted engine. Turning it off stops adding the memory list, but does not erase facts already quoted in a conversation or logged by an engine.
 
 #### Memory suggestions
 
@@ -42,9 +42,11 @@ In **Configuración… → Búsqueda semántica**, enter the exact ID of a local
 
 - **Manual:** choose **Buscar en memoria…** from the tray menu. This searches saved personal memories and excerpts from saved conversations without asking the chat model or saving a new turn.
 
-Manual search returns up to five results across all saved turns. Each history excerpt includes up to 500 UTF-16 units from the question and reply combined. Queries longer than 500 UTF-16 units skip retrieval rather than matching only the beginning of the question.
+- **Automatic:** **Activar búsqueda automática** is off by default. Enabling it authorizes both sources even when **Usar recuerdos** and **Guardar historial** are off. Relevant excerpts replace the full memory list. If the search exceeds 300 ms, Vega warns you and proceeds without retrieved context, even when **Usar recuerdos** is on. This can happen while the model loads. The limit applies to retrieval, not to the chat response.
 
-Manual search sends the query and candidate texts to the local Ollama server (`127.0.0.1:11434/api/embed`) after checking the model. Use a trusted server: it may log requests. Vega does not persist a separate vector index.
+Manual search returns up to five results across all saved turns. Automatic search considers all personal memories and the latest 16 saved turns and returns up to three results. Each history excerpt includes up to 500 UTF-16 units from the question and reply combined. Queries longer than 500 UTF-16 units skip retrieval rather than matching only the beginning of the question.
+
+Both modes send the query and candidate texts to the local Ollama server (`127.0.0.1:11434/api/embed`) after checking the model. Use a trusted server: it may log requests. Vega does not persist a separate vector index.
 
 ### Conversation memory
 

@@ -1,11 +1,13 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Cryptography;
 using System.Speech.Synthesis;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -27,6 +29,7 @@ namespace Vega
         private const string SendLabel = "Enviar pregunta";
         private const string StopLabel = "Detener";
         private const double Gutter = 28;
+        private const int SearchBudgetMs = 300;
 
         private static readonly Brush Ink = BrushOf("#EDF5FF");
         private static readonly Brush Muted = BrushOf("#B7C8E5");
@@ -67,6 +70,7 @@ namespace Vega
         private Guid? appendTarget;
         private bool savePendingTurn;
         private bool suggestPendingTurn;
+        private long searchRevision;
         private ChatSettings lastChatSettings;
         private string lastAssistantName;
         private CancellationTokenSource request;
@@ -254,6 +258,9 @@ namespace Vega
 
         public void SettingsSaved(ChatSettings previous, ChatSettings saved)
         {
+            if (previous != null && (previous.AutoSearch != saved.AutoSearch ||
+                !string.Equals(previous.EmbeddingModel, saved.EmbeddingModel, StringComparison.Ordinal)))
+                searchRevision++;
             if (EngineChanged(previous, saved) || EngineChanged(lastChatSettings, saved))
                 NewConversation();
             if (!saved.SaveHistory && (WasSaving(previous) || WasSaving(lastChatSettings))) DetachHistory();
@@ -296,6 +303,7 @@ namespace Vega
         internal bool DeleteThread(Guid id)
         {
             bool deleted = History.DeleteThread(id);
+            if (deleted) searchRevision++;
             if (appendTarget == id || conversation.ContainsThread(id)) NewConversation();
             return deleted;
         }
@@ -556,7 +564,7 @@ namespace Vega
             }
 
             string[] personalMemories = null;
-            if (settings.UseMemories)
+            if (!settings.AutoSearch && settings.UseMemories)
             {
                 try
                 {
@@ -582,6 +590,26 @@ namespace Vega
                 string failure = null;
                 try
                 {
+                    if (settings.AutoSearch && text.Length <= 500)
+                    {
+                        string model = settings.EmbeddingModel;
+                        if (string.IsNullOrWhiteSpace(model))
+                            ShowNotice("Configura un modelo de embeddings local para usar la búsqueda automática.");
+                        else
+                        {
+                            long revision = searchRevision, memories = MemoryStore.Revision;
+                            string[] matches = await RetrieveAsync(model, text, pending.Token);
+                            if (!IsVisible || pending.IsCancellationRequested || !ReferenceEquals(request, pending)) return;
+
+                            var current = ReadSettings();
+                            if (current == null || EngineChanged(settings, current))
+                                throw new InvalidOperationException("La configuración cambió o no se pudo leer. Revisa el modelo activo e inténtalo de nuevo.");
+                            if (current.AutoSearch && string.Equals(model, current.EmbeddingModel, StringComparison.Ordinal) &&
+                                revision == searchRevision && memories == MemoryStore.Revision)
+                                personalMemories = matches;
+                        }
+                    }
+                    // Search excerpts use the same untrusted user-message transport as personal memories.
                     await chat.StreamAsync(settings.Provider.ToString(), settings.ModelId, settings.SystemPrompt, text,
                         delta => Dispatcher.BeginInvoke(new Action(delegate
                         {
@@ -621,6 +649,53 @@ namespace Vega
                     Place(null);
                     Speak();
                 });
+            }
+        }
+
+        private async Task<string[]> RetrieveAsync(string model, string text, CancellationToken pending)
+        {
+            var clock = Stopwatch.StartNew();
+            var deadline = Task.Delay(SearchBudgetMs, pending);
+            var cancellation = new CancellationTokenSource();
+            var token = cancellation.Token;
+            var history = historyStore;
+            var lookup = Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                return SemanticSearch.FindAsync(chat, memoryStore(), history ?? HistoryStore.ForCurrentUser(),
+                    model, text, true, token);
+            }, token);
+
+            if (await Task.WhenAny(lookup, deadline) != lookup || clock.ElapsedMilliseconds >= SearchBudgetMs)
+            {
+                DiscardLookup(lookup, cancellation);
+                pending.ThrowIfCancellationRequested();
+                ShowNotice("La búsqueda automática superó los 300 ms. Vega continuará sin contexto recuperado.");
+                return null;
+            }
+
+            using (cancellation)
+            {
+                try { return await lookup; }
+                catch (Exception)
+                {
+                    pending.ThrowIfCancellationRequested();
+                    ShowNotice("No se pudo completar la búsqueda automática. Vega continuará sin contexto recuperado.");
+                    return null;
+                }
+            }
+        }
+
+        private static async void DiscardLookup(Task lookup, CancellationTokenSource cancellation)
+        {
+            // Cancellation callbacks may block; neither they nor late results belong on the response path.
+            using (cancellation)
+            {
+                var cancel = Task.Run((Action)cancellation.Cancel);
+                try { await lookup.ConfigureAwait(false); }
+                catch (Exception) { } // Observe any late fault without exposing its contents.
+                try { await cancel.ConfigureAwait(false); }
+                catch (AggregateException) { }
             }
         }
 

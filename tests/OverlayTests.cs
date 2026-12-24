@@ -20,6 +20,7 @@ internal static class OverlayTests
     private static int Main(string[] args)
     {
         scratch = args[0];
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var tests = new Action[] { StreamAndDismiss, StopAndReplace, SpeakAndReplay, BlankModel, SettingsError,
             ProviderError, StreamingControlsFit, CompletedControlsFit, KeepsOnlySuccessfulTurns, BoundsHistory,
             NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears,
@@ -29,7 +30,9 @@ internal static class OverlayTests
             MemoryRequiresExplicitConfirmation, MemoryCommandStopsWithoutChangingHistory,
             UsesFreshOptedInMemories, MemoryFailuresAreVisible, MemoryAcceptsOpeningPunctuationAfterAddress,
             MemoryUsesLastReadIdentityWithoutChat, SuggestsOnlyAfterReplyAndWaitsForConsent,
-            SkipsIndirectAndUnsuccessfulTurns, DiscardsStaleSuggestions, SemanticSearchSettingsRoundTrip };
+            SkipsIndirectAndUnsuccessfulTurns, DiscardsStaleSuggestions, SemanticSearchSettingsRoundTrip,
+            AutoSearchRanksBothSources, AutoSearchSkipsOrFailsWithoutMemoryList, AutoSearchDeadline,
+            AutoSearchDeadlineIncludesStore, AutoSearchCancel, AutoSearchRejectsStaleResults };
         int passed = 0;
         foreach (Action test in tests)
         {
@@ -1044,6 +1047,228 @@ internal static class OverlayTests
         }
     }
 
+    private static void EnableSearch(bool useMemories = false, string model = "embed:local")
+    {
+        SettingsStore.Current = new ChatSettings("Nova", "Breve", ChatProvider.Magnitude, "magnitude:small",
+            "local:small", useMemories: useMemories, embeddingModel: model, autoSearch: true);
+    }
+
+    private static void AutoSearchRanksBothSources()
+    {
+        var memories = new MemoryStore(Path.Combine(scratch, "rank", "memories.sqlite3"));
+        var history = new HistoryStore(Path.Combine(scratch, "rank", "history.sqlite3"));
+        memories.Add("detalle irrelevante");
+        memories.Add("prefiere C#");
+        var thread = history.CreateThread(ChatProvider.Ollama, "chat", "Proyecto Vega", "Usa WPF");
+        int uiThread = Thread.CurrentThread.ManagedThreadId;
+        WithOverlay(w =>
+        {
+            EnableSearch();
+            LocalChat.Scorer = (model, query, candidates, token) =>
+            {
+                Equal(false, Thread.CurrentThread.ManagedThreadId == uiThread);
+                Equal("embed:local", model);
+                Equal("¿Qué usa Vega?", query);
+                Equal("detalle irrelevante|prefiere C#|Proyecto Vega\nUsa WPF", string.Join("|", candidates));
+                return Task.FromResult(new[] { .1, .8, .9 });
+            };
+            Submit(w, "  ¿Qué usa Vega?  ");
+            Wait(() => LocalChat.Calls != 0);
+            Equal("¿Qué usa Vega?", LocalChat.Question);
+            Equal("Magnitude", LocalChat.Provider);
+            Equal(SettingsStore.Current.SystemPrompt, LocalChat.System);
+            Equal("Historial: Proyecto Vega\nUsa WPF|Recuerdo: prefiere C#", string.Join("|", LocalChat.PersonalMemories));
+            History();
+            Complete(w, "respuesta");
+            Equal(1, LocalChat.Calls);
+            Equal(2, memories.List().Length);
+            Equal("Proyecto Vega=Usa WPF", SavedTurns(history.ReadThread(thread)));
+            SettingsStore.Current.AutoSearch = false;
+            Submit(w, "otra consulta");
+            History("¿Qué usa Vega?", "respuesta");
+            Equal(null, LocalChat.PersonalMemories);
+            Equal(1, LocalChat.ScoreCalls);
+        }, history, () => memories);
+    }
+
+    private static void AutoSearchSkipsOrFailsWithoutMemoryList()
+    {
+        var memories = new MemoryStore(Path.Combine(scratch, "search-failure", "memories.sqlite3"));
+        memories.Add("privado");
+        WithOverlay(w =>
+        {
+            EnableSearch(true, "");
+            Submit(w, "sin modelo");
+            Equal(null, LocalChat.PersonalMemories);
+            Equal(0, LocalChat.ScoreCalls);
+            Complete(w, "respuesta");
+
+            EnableSearch(true);
+            Submit(w, new string('x', 501));
+            Equal(501, LocalChat.Question.Length);
+            Equal(null, LocalChat.PersonalMemories);
+            Equal(0, LocalChat.ScoreCalls);
+            Complete(w, "respuesta");
+
+            LocalChat.Scorer = (m, q, texts, c) => { throw new InvalidOperationException("privado"); };
+            Submit(w, "error del buscador");
+            Wait(() => LocalChat.Calls == 3);
+            Equal(null, LocalChat.PersonalMemories);
+            Equal(1, LocalChat.ScoreCalls);
+            Equal(true, VisibleText(w, "No se pudo completar la búsqueda automática. Vega continuará sin contexto recuperado."));
+            Equal(false, VisibleText(w, "privado"));
+            Complete(w, "respuesta");
+            Equal(3, LocalChat.Calls);
+            Equal("privado", memories.List().Single().Text);
+        }, memoryStore: () => memories);
+    }
+
+    private static void AutoSearchDeadline()
+    {
+        var memories = new MemoryStore(Path.Combine(scratch, "deadline", "memories.sqlite3"));
+        memories.Add("no enviar tarde");
+        var late = new TaskCompletionSource<double[]>();
+        using (var release = new ManualResetEventSlim())
+        using (var canceled = new ManualResetEventSlim())
+        using (var callbackDone = new ManualResetEventSlim())
+        {
+            try
+            {
+                WithOverlay(w =>
+                {
+                    EnableSearch(true);
+                    LocalChat.Scorer = (m, q, texts, token) =>
+                    {
+                        token.Register(() => { canceled.Set(); release.Wait(3000); callbackDone.Set(); });
+                        return late.Task;
+                    };
+                    AssertDeadline(w, "buscador lento");
+                    Equal(1, LocalChat.ScoreCalls);
+                    Wait(() => canceled.IsSet);
+                    Equal(false, callbackDone.IsSet);
+                    late.SetException(new InvalidOperationException("fallo tardío privado"));
+                    Complete(w, "respuesta sin búsqueda");
+                    Equal(1, LocalChat.Calls);
+                    Equal(false, VisibleText(w, "fallo tardío privado"));
+                    Equal(null, LocalChat.PersonalMemories);
+                }, memoryStore: () => memories);
+            }
+            finally
+            {
+                release.Set();
+                if (canceled.IsSet) callbackDone.Wait(1000);
+                if (!late.Task.IsCompleted) late.SetResult(new[] { 1.0 });
+            }
+        }
+    }
+
+    private static void AutoSearchDeadlineIncludesStore()
+    {
+        using (var release = new ManualResetEventSlim())
+        using (var done = new ManualResetEventSlim())
+        {
+            try
+            {
+                WithOverlay(w =>
+                {
+                    EnableSearch(true);
+                    AssertDeadline(w, "almacén lento");
+                    Equal(0, LocalChat.ScoreCalls);
+                }, memoryStore: () =>
+                {
+                    release.Wait(3000);
+                    done.Set();
+                    return new MemoryStore(Path.Combine(scratch, "unused", "memories.sqlite3"));
+                });
+            }
+            finally { release.Set(); done.Wait(1000); }
+        }
+    }
+
+    private static void AssertDeadline(Overlay w, string question)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Submit(w, question);
+        Wait(() => LocalChat.Calls != 0);
+        long elapsed = clock.ElapsedMilliseconds;
+        Console.WriteLine(question + ": fallback at " + elapsed + " ms");
+        Equal(true, elapsed >= 250 && elapsed < 650);
+        Equal(question, LocalChat.Question);
+        Equal(null, LocalChat.PersonalMemories);
+        Equal(true, VisibleText(w, "La búsqueda automática superó los 300 ms. Vega continuará sin contexto recuperado."));
+    }
+
+    private static void AutoSearchCancel()
+    {
+        var memories = new MemoryStore(Path.Combine(scratch, "search-cancel", "memories.sqlite3"));
+        memories.Add("no enviar tras cancelar");
+        var score = new TaskCompletionSource<double[]>();
+        using (var canceled = new ManualResetEventSlim())
+        {
+            WithOverlay(w =>
+            {
+                EnableSearch();
+                LocalChat.Scorer = (m, q, texts, token) => { token.Register(canceled.Set); return score.Task; };
+                Submit(w, "cancelar");
+                Wait(() => LocalChat.ScoreCalls == 1);
+                FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Wait(() => canceled.IsSet);
+                score.SetResult(new[] { 1.0 });
+                Equal(true, VisibleText(w, "RESPUESTA DETENIDA"));
+                Equal(0, LocalChat.Calls);
+                SettingsStore.Current.AutoSearch = false;
+                Submit(w, "reemplazo");
+                Complete(w, "respuesta");
+                Equal(1, LocalChat.Calls);
+                Equal("reemplazo", LocalChat.Question);
+                Equal(null, LocalChat.PersonalMemories);
+
+                EnableSearch();
+                Submit(w, "Vega, recuerda que no se envía");
+                Equal(true, HasMemoryConfirmation(w));
+                Equal(1, LocalChat.Calls);
+                Equal(1, LocalChat.ScoreCalls);
+                Equal("no enviar tras cancelar", memories.List().Single().Text);
+            }, memoryStore: () => memories);
+        }
+    }
+
+    private static void AutoSearchRejectsStaleResults()
+    {
+        foreach (string change in new[] { "consent", "model", "history", "memory" })
+        {
+            var memories = new MemoryStore(Path.Combine(scratch, change, "memories.sqlite3"));
+            var history = new HistoryStore(Path.Combine(scratch, change, "history.sqlite3"));
+            Guid memory = memories.Add("recuerdo obsoleto");
+            Guid thread = history.CreateThread(ChatProvider.Ollama, "chat", "historial obsoleto", "respuesta");
+            var score = new TaskCompletionSource<double[]>();
+            WithOverlay(w =>
+            {
+                EnableSearch(true);
+                LocalChat.Scorer = (m, q, texts, token) => score.Task;
+                Submit(w, "consulta");
+                Wait(() => LocalChat.ScoreCalls == 1);
+                if (change == "consent")
+                {
+                    var previous = SettingsStore.Current;
+                    var disabled = new ChatSettings("Nova", "Breve", previous.Provider, previous.ModelId, "local:small",
+                        useMemories: true, embeddingModel: previous.EmbeddingModel);
+                    w.SettingsSaved(previous, disabled);
+                    w.SettingsSaved(disabled, previous);
+                }
+                if (change == "model") SettingsStore.Current.EmbeddingModel = "otro";
+                if (change == "history") Equal(true, w.DeleteThread(thread));
+                if (change == "memory") Equal(true, memories.Edit(memory, "editado"));
+                score.SetResult(new[] { 1.0, 1.0 });
+                Wait(() => LocalChat.Calls == 1);
+                Equal(null, LocalChat.PersonalMemories);
+                Equal(false, VisibleText(w, "La búsqueda automática superó los 300 ms. Vega continuará sin contexto recuperado."));
+                Complete(w, "respuesta");
+                Equal(1, LocalChat.Calls);
+            }, history, () => memories);
+        }
+    }
+
     private static bool HasMemoryConfirmation(Overlay w)
     {
         return Controls(w).OfType<Button>().Any(b => b.IsVisible && AutomationProperties.GetName(b) == "Guardar recuerdo");
@@ -1138,6 +1363,8 @@ internal static class OverlayTests
         LocalChat.Question = null;
         LocalChat.Completion = null;
         LocalChat.PersonalMemories = null;
+        LocalChat.Calls = LocalChat.ScoreCalls = 0;
+        LocalChat.Scorer = null;
         SpeechSynthesizer.Spoken = null;
         SettingsStore.Error = null;
         SettingsStore.Current = new ChatSettings("Nova", "Breve", ChatProvider.Ollama, "magnitude:small", "local:small");
@@ -1253,11 +1480,20 @@ namespace Vega
         public static Action<string> Delta;
         public static CancellationToken Token;
         public static TaskCompletionSource<bool> Completion;
+        public static int Calls, ScoreCalls;
+        public static Func<string, string, string[], CancellationToken, Task<double[]>> Scorer;
+
+        public Task<double[]> ScoreAsync(string model, string query, string[] texts, CancellationToken token)
+        {
+            Interlocked.Increment(ref ScoreCalls);
+            return Scorer(model, query, texts, token);
+        }
 
         public Task StreamAsync(string provider, string model, string systemMessage, string question,
             Action<string> onDelta, CancellationToken token, Tuple<string, string>[] history,
             string[] personalMemories = null)
         {
+            Calls++;
             History = history ?? new Tuple<string, string>[0];
             PersonalMemories = personalMemories;
             Provider = provider; Model = model; System = systemMessage; Question = question;

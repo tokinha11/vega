@@ -6,7 +6,7 @@ set "scratch=%TEMP%\Vega.Overlay.%RANDOM%.%RANDOM%"
 mkdir "%scratch%" || exit /b 1
 "%fx%\csc.exe" /nologo /target:exe /langversion:5 /codepage:65001 /out:"%scratch%\OverlayTests.exe" ^
  /lib:"%fx%\WPF" /reference:WindowsBase.dll,PresentationCore.dll,PresentationFramework.dll,System.Xaml.dll,System.Security.dll ^
- tests\OverlayTests.cs src\Overlay.cs src\Orb.cs src\SettingsWindow.cs src\Conversation.cs src\HistoryDatabase.cs src\HistoryStore.cs src\HistoryWindow.cs src\MemoryStore.cs src\MemoryCommand.cs
+ tests\OverlayTests.cs src\Overlay.cs src\Orb.cs src\SettingsWindow.cs src\Conversation.cs src\HistoryDatabase.cs src\HistoryStore.cs src\HistoryWindow.cs src\MemoryStore.cs src\MemoryCommand.cs src\SemanticSearch.cs
 set "result=%errorlevel%"
 if not "%result%"=="0" goto cleanup
 "%scratch%\OverlayTests.exe" "%scratch%"

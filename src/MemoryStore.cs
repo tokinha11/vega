@@ -4,6 +4,7 @@ using System.IO;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 
 namespace Vega
 {
@@ -21,6 +22,9 @@ namespace Vega
         public const int MaxTextLength = 500;
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         private readonly string path;
+        private static long revision;
+
+        internal static long Revision { get { return Interlocked.Read(ref revision); } }
 
         public MemoryStore(string path) { this.path = Path.GetFullPath(path); }
 
@@ -73,6 +77,7 @@ namespace Vega
                     if (!db.Changed) throw new InvalidOperationException("Puedes guardar hasta " + MaxItems + " recuerdos. Elimina uno antes de añadir otro.");
                 }
                 db.Execute("COMMIT");
+                Interlocked.Increment(ref revision);
             }
             return id;
         }
@@ -99,6 +104,7 @@ namespace Vega
                     update.Execute();
                 }
                 db.Execute("COMMIT");
+                Interlocked.Increment(ref revision);
                 return true;
             }
         }
@@ -111,7 +117,9 @@ namespace Vega
             {
                 delete.Bind(1, id.ToByteArray());
                 delete.Execute();
-                return db.Changed;
+                bool deleted = db.Changed;
+                if (deleted) Interlocked.Increment(ref revision);
+                return deleted;
             }
         }
 
