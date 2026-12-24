@@ -18,7 +18,8 @@ internal static class SettingsTests
         failed += Run("selected engine can have no model", delegate { NoModel(path); });
         failed += Run("system prompt uses the configured name and style", SystemPrompt);
         failed += Run("suggestions opt-in round-trips independently", delegate { SuggestMemories(path); });
-        Console.WriteLine("{0} passed, {1} failed", 10 - failed, failed);
+        failed += Run("semantic search settings round-trip independently", delegate { SemanticSearch(path); });
+        Console.WriteLine("{0} passed, {1} failed", 11 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -33,6 +34,8 @@ internal static class SettingsTests
         Equal("", settings.ModelId);
         Equal(false, settings.SaveHistory);
         Equal(false, settings.UseMemories);
+        Equal("", settings.EmbeddingModel);
+        Equal(false, settings.AutoSearch);
         Equal(false, File.Exists(path));
     }
 
@@ -119,6 +122,28 @@ internal static class SettingsTests
             store.Save(loaded);
             var saved = File.ReadAllText(path);
             Equal(true, saved.Contains("<suggestMemories>" + (expected ? "true" : "false") + "</suggestMemories>"));
+        }
+    }
+
+    private static void SemanticSearch(string path)
+    {
+        var store = new SettingsStore(path);
+        foreach (var value in new[] { null, "yes", "<value>true</value>", "true", "false" })
+        {
+            var model = value == null ? "" : "nomic-embed-text:latest";
+            var xml = "<settings><provider>Magnitude</provider>" + (value == null ? "" :
+                "<embeddingModel>" + model + "</embeddingModel><autoSearch>" + value + "</autoSearch>") + "</settings>";
+            File.WriteAllText(path, xml);
+            var loaded = store.Load();
+            Equal(xml, File.ReadAllText(path));
+            Equal(false, loaded.SaveHistory);
+            Equal(false, loaded.UseMemories);
+            Equal(model, loaded.EmbeddingModel);
+            Equal(value == "true", loaded.AutoSearch);
+            store.Save(loaded);
+            var saved = System.Xml.Linq.XElement.Load(path);
+            Equal(model, (string)saved.Element("embeddingModel"));
+            Equal(value == "true" ? "true" : "false", (string)saved.Element("autoSearch"));
         }
     }
 

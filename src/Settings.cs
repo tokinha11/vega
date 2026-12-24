@@ -15,7 +15,7 @@ namespace Vega
     {
         public ChatSettings(string assistantName, string responseStyle, ChatProvider provider,
             string magnitudeModelId, string ollamaModelId, bool saveHistory = false, bool useMemories = false,
-            bool suggestMemories = false)
+            bool suggestMemories = false, string embeddingModel = null, bool autoSearch = false)
         {
             AssistantName = string.IsNullOrWhiteSpace(assistantName) ? "Vega" : assistantName;
             ResponseStyle = string.IsNullOrWhiteSpace(responseStyle) ? "Clara, cercana y concisa" : responseStyle;
@@ -25,6 +25,8 @@ namespace Vega
             SaveHistory = saveHistory;
             UseMemories = useMemories;
             SuggestMemories = suggestMemories;
+            EmbeddingModel = string.IsNullOrWhiteSpace(embeddingModel) ? "" : embeddingModel;
+            AutoSearch = autoSearch;
         }
 
         public string AssistantName { get; private set; }
@@ -35,6 +37,8 @@ namespace Vega
         public bool SaveHistory { get; private set; }
         public bool UseMemories { get; private set; }
         public bool SuggestMemories { get; private set; }
+        public string EmbeddingModel { get; private set; }
+        public bool AutoSearch { get; private set; }
         public string ModelId { get { return Provider == ChatProvider.Ollama ? OllamaModelId : MagnitudeModelId; } }
         public string SystemPrompt { get { return "Eres " + AssistantName + ".\nEstilo de respuesta: " + ResponseStyle; } }
     }
@@ -79,9 +83,12 @@ namespace Vega
             var useMemories = memories != null && !memories.HasElements && bool.TryParse(memories.Value, out enabled) && enabled;
             var suggestions = root.Element("suggestMemories");
             var suggestMemories = suggestions != null && !suggestions.HasElements && bool.TryParse(suggestions.Value, out enabled) && enabled;
+            var search = root.Element("autoSearch");
+            var autoSearch = search != null && !search.HasElements && bool.TryParse(search.Value, out enabled) && enabled;
             return new ChatSettings((string)root.Element("assistantName"), (string)root.Element("responseStyle"),
                 provider == "Ollama" ? ChatProvider.Ollama : ChatProvider.Magnitude,
-                (string)root.Element("magnitudeModelId"), (string)root.Element("ollamaModelId"), saveHistory, useMemories, suggestMemories);
+                (string)root.Element("magnitudeModelId"), (string)root.Element("ollamaModelId"), saveHistory, useMemories,
+                suggestMemories, (string)root.Element("embeddingModel"), autoSearch);
         }
 
         public void Save(ChatSettings settings)
@@ -94,7 +101,9 @@ namespace Vega
                 new XElement("ollamaModelId", settings.OllamaModelId),
                 new XElement("saveHistory", settings.SaveHistory),
                 new XElement("useMemories", settings.UseMemories),
-                new XElement("suggestMemories", settings.SuggestMemories));
+                new XElement("suggestMemories", settings.SuggestMemories),
+                new XElement("embeddingModel", settings.EmbeddingModel),
+                new XElement("autoSearch", settings.AutoSearch));
 
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

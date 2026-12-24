@@ -27,6 +27,8 @@ namespace Vega
         private readonly CheckBox saveHistory;
         private readonly CheckBox useMemories;
         private readonly CheckBox suggestMemories;
+        private readonly TextBox embeddingModel;
+        private readonly CheckBox autoSearch;
 
         public event Action<ChatSettings, ChatSettings> Saved;
 
@@ -133,6 +135,21 @@ namespace Vega
             memories.Children.Add(suggestMemories);
             memories.Children.Add(Text(suggestionsHelp, 12, Muted));
 
+            var semanticSearch = AddSection(form, "Búsqueda semántica");
+            embeddingModel = Input(settings.EmbeddingModel);
+            AddField(semanticSearch, "Modelo de _embeddings en Ollama", embeddingModel,
+                "La búsqueda manual usa Ollama local para consultar recuerdos e historial guardados, incluso si chateas con Magnitude. "
+                + "Indica un modelo de embeddings ya instalado; Vega no lo descarga automáticamente.");
+            const string autoSearchHelp = "Desactivada por defecto. Al activarla, autorizas procesar recuerdos e historial guardados aunque «Guardar historial» "
+                + "y «Usar recuerdos» estén desactivados. En lugar de todos los recuerdos, Vega envía solo fragmentos relevantes al chat local activo.";
+            autoSearch = new CheckBox { Content = "Activar _búsqueda automática", IsChecked = settings.AutoSearch,
+                Foreground = Ink, MinHeight = 32, Margin = new Thickness(0, 4, 0, 0),
+                VerticalContentAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(autoSearch, "Activar búsqueda automática");
+            AutomationProperties.SetHelpText(autoSearch, autoSearchHelp);
+            semanticSearch.Children.Add(autoSearch);
+            semanticSearch.Children.Add(Text(autoSearchHelp, 12, Muted));
+
             var footer = new StackPanel { Margin = new Thickness(22, 0, 22, 12) };
             footer.Children.Add(Text("Los cambios solo se aplican al guardar.", 12, Muted));
             var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
@@ -165,7 +182,7 @@ namespace Vega
             {
                 saved = new ChatSettings(name.Text, style.Text, (ChatProvider)provider.SelectedItem,
                     magnitude.Text, ollama.Text, saveHistory.IsChecked == true, useMemories.IsChecked == true,
-                    suggestMemories.IsChecked == true);
+                    suggestMemories.IsChecked == true, embeddingModel.Text, autoSearch.IsChecked == true);
                 store.Save(saved);
             }
             catch (Exception error)

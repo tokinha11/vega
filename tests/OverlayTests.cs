@@ -29,7 +29,7 @@ internal static class OverlayTests
             MemoryRequiresExplicitConfirmation, MemoryCommandStopsWithoutChangingHistory,
             UsesFreshOptedInMemories, MemoryFailuresAreVisible, MemoryAcceptsOpeningPunctuationAfterAddress,
             MemoryUsesLastReadIdentityWithoutChat, SuggestsOnlyAfterReplyAndWaitsForConsent,
-            SkipsIndirectAndUnsuccessfulTurns, DiscardsStaleSuggestions };
+            SkipsIndirectAndUnsuccessfulTurns, DiscardsStaleSuggestions, SemanticSearchSettingsRoundTrip };
         int passed = 0;
         foreach (Action test in tests)
         {
@@ -1008,6 +1008,42 @@ internal static class OverlayTests
         }, history);
     }
 
+    private static void SemanticSearchSettingsRoundTrip()
+    {
+        SettingsStore.Error = null;
+        SettingsStore.Current = new ChatSettings("Nova", "Breve", ChatProvider.Magnitude, "magnitude:small", "local:small");
+        const string model = "nomic-embed-text:latest";
+        for (int step = 0; step < 3; step++)
+        {
+            var window = SettingsWindow.CreateForCurrentUser();
+            try
+            {
+                var label = Controls(window).OfType<Label>().SingleOrDefault(l => (string)l.Content == "Modelo de _embeddings en Ollama");
+                if (label == null) throw new Exception("Falta el campo del modelo de embeddings");
+                var input = (TextBox)label.Target;
+                Equal(label, AutomationProperties.GetLabeledBy(input));
+                var option = Controls(window).OfType<CheckBox>().Single(c =>
+                    AutomationProperties.GetName(c) == "Activar búsqueda automática");
+                Equal(true, input.IsTabStop && option.IsTabStop);
+                Equal("La búsqueda manual usa Ollama local para consultar recuerdos e historial guardados, incluso si chateas con Magnitude. "
+                    + "Indica un modelo de embeddings ya instalado; Vega no lo descarga automáticamente.", AutomationProperties.GetHelpText(input));
+                Equal("Desactivada por defecto. Al activarla, autorizas procesar recuerdos e historial guardados aunque «Guardar historial» "
+                    + "y «Usar recuerdos» estén desactivados. En lugar de todos los recuerdos, Vega envía solo fragmentos relevantes al chat local activo.",
+                    AutomationProperties.GetHelpText(option));
+                Equal(step == 1 ? model : "", input.Text);
+                Equal(step == 1, option.IsChecked);
+                if (step == 2) continue;
+                input.Text = step == 0 ? model : "";
+                option.IsChecked = step == 0;
+                Controls(window).OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Equal(ChatProvider.Magnitude, SettingsStore.Current.Provider);
+                Equal(false, SettingsStore.Current.SaveHistory);
+                Equal(false, SettingsStore.Current.UseMemories);
+            }
+            finally { window.Close(); }
+        }
+    }
+
     private static bool HasMemoryConfirmation(Overlay w)
     {
         return Controls(w).OfType<Button>().Any(b => b.IsVisible && AutomationProperties.GetName(b) == "Guardar recuerdo");
@@ -1175,8 +1211,8 @@ namespace Vega
     internal sealed class ChatSettings
     {
         public ChatProvider Provider;
-        public string AssistantName, ResponseStyle, MagnitudeModelId, OllamaModelId;
-        public bool SaveHistory, UseMemories, SuggestMemories;
+        public string AssistantName, ResponseStyle, MagnitudeModelId, OllamaModelId, EmbeddingModel;
+        public bool SaveHistory, UseMemories, SuggestMemories, AutoSearch;
         public string ModelId
         {
             get { return Provider == ChatProvider.Ollama ? OllamaModelId : MagnitudeModelId; }
@@ -1185,11 +1221,14 @@ namespace Vega
         public string SystemPrompt { get { return "Eres " + AssistantName + ".\nEstilo de respuesta: " + ResponseStyle; } }
 
         public ChatSettings(string name, string style, ChatProvider provider, string magnitude, string ollama,
-            bool saveHistory = false, bool useMemories = false, bool suggestMemories = false)
+            bool saveHistory = false, bool useMemories = false, bool suggestMemories = false,
+            string embeddingModel = null, bool autoSearch = false)
         {
             AssistantName = name; ResponseStyle = style; Provider = provider;
             MagnitudeModelId = magnitude; OllamaModelId = ollama; SaveHistory = saveHistory; UseMemories = useMemories;
             SuggestMemories = suggestMemories;
+            EmbeddingModel = string.IsNullOrWhiteSpace(embeddingModel) ? "" : embeddingModel;
+            AutoSearch = autoSearch;
         }
     }
 
