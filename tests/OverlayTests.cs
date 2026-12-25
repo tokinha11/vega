@@ -32,7 +32,8 @@ internal static class OverlayTests
             MemoryUsesLastReadIdentityWithoutChat, SuggestsOnlyAfterReplyAndWaitsForConsent,
             SkipsIndirectAndUnsuccessfulTurns, DiscardsStaleSuggestions, SemanticSearchSettingsRoundTrip,
             AutoSearchRanksBothSources, AutoSearchSkipsOrFailsWithoutMemoryList, AutoSearchDeadline,
-            AutoSearchDeadlineIncludesStore, AutoSearchCancel, AutoSearchRejectsStaleResults };
+            AutoSearchDeadlineIncludesStore, AutoSearchCancel, AutoSearchRejectsStaleResults,
+            AutoSearchRejectsChangedChatEngine };
         int passed = 0;
         foreach (Action test in tests)
         {
@@ -1280,6 +1281,43 @@ internal static class OverlayTests
                 Complete(w, "respuesta");
                 Equal(1, LocalChat.Calls);
             }, history, () => memories);
+        }
+    }
+
+    private static void AutoSearchRejectsChangedChatEngine()
+    {
+        const string issue = "La configuración cambió o no se pudo leer. Revisa el modelo activo e inténtalo de nuevo.";
+        foreach (string outcome in new[] { "no matches", "failure", "timeout" })
+        {
+            var memories = new MemoryStore(Path.Combine(scratch, outcome, "memories.sqlite3"));
+            var history = new HistoryStore(Path.Combine(scratch, outcome, "history.sqlite3"));
+            memories.Add("recuerdo no pertinente");
+            var score = new TaskCompletionSource<double[]>();
+            try
+            {
+                WithOverlay(w =>
+                {
+                    EnableSearch(true);
+                    SettingsStore.Current.SaveHistory = true;
+                    LocalChat.Scorer = (m, q, texts, token) => score.Task;
+                    Submit(w, "consulta para el motor anterior");
+                    Wait(() => LocalChat.ScoreCalls == 1);
+                    var previous = SettingsStore.Current;
+                    SettingsStore.Current = new ChatSettings(previous.AssistantName, previous.ResponseStyle,
+                        ChatProvider.Ollama, previous.MagnitudeModelId, previous.OllamaModelId,
+                        saveHistory: true, useMemories: true, embeddingModel: previous.EmbeddingModel, autoSearch: true);
+                    if (outcome == "no matches") score.SetResult(new[] { .1 });
+                    if (outcome == "failure") score.SetException(new InvalidOperationException("fallo sintético"));
+
+                    Wait(() => LocalChat.Calls != 0 || VisibleText(w, issue));
+                    if (LocalChat.Calls != 0) throw new Exception(outcome + ": sent to " + LocalChat.Provider);
+                    Equal(true, VisibleText(w, "NO SE PUDO RESPONDER"));
+                    Equal(null, LocalChat.Question);
+                    Equal(0, history.ListThreads().Length);
+                    Equal("recuerdo no pertinente", memories.List().Single().Text);
+                }, history, () => memories);
+            }
+            finally { score.TrySetResult(new[] { .1 }); }
         }
     }
 
