@@ -36,6 +36,7 @@ namespace Vega
         private IDisposable encoder;
         private Func<string, bool, CancellationToken, float[]> encode;
         private bool draining;
+        private bool recovering;
         private bool savedDuringPass;
         private volatile bool ready;
         private volatile InvalidOperationException failure;
@@ -71,13 +72,23 @@ namespace Vega
                     bool paused = !draining;
                     if (!ready || queuedMemories.Count != 0 || queuedTurns.Count != 0) StartDrain();
                     if (!ready) throw new InvalidOperationException(paused ? IndexBusy : Warming);
+                    if (recovering) throw new InvalidOperationException(IndexBusy);
                 }
                 using (var linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token))
                 {
                     try
                     {
                         await operation.WaitAsync(linked.Token).ConfigureAwait(false);
-                        try { return Rank(Encode(prompt, true, linked.Token), automatic, linked.Token); }
+                        try
+                        {
+                            var results = Rank(Encode(prompt, true, linked.Token), automatic, linked.Token);
+                            lock (queueGate)
+                            {
+                                CheckActive(linked.Token);
+                                if (recovering) throw new InvalidOperationException(IndexBusy);
+                                return results;
+                            }
+                        }
                         finally { operation.Release(); }
                     }
                     catch (HistoryDatabase.ContentionException error) { throw new InvalidOperationException(IndexBusy, error); }
@@ -215,6 +226,7 @@ namespace Vega
                         {
                             if (retries == ContentionDelays.Length)
                             {
+                                if (ready) recovering = true;
                                 // Park until a save or lookup asks for another pass. Don't lose a save
                                 // that arrived while the last attempt was unwinding.
                                 if (!savedDuringPass) { draining = false; return; }
@@ -251,7 +263,12 @@ namespace Vega
                         turn = queuedTurns.First();
                         queuedTurns.Remove(turn);
                     }
-                    else { draining = false; return; }
+                    else
+                    {
+                        recovering = false;
+                        draining = false;
+                        return;
+                    }
                 }
                 try
                 {

@@ -39,6 +39,7 @@ internal static class EmbeddedSearchTests
                 Disposal(args[0]);
                 CommitCancellation(args[0]);
                 Contention(args[0]);
+                LookupAfterContention(args[0]);
                 BackfillContention(args[0]);
                 ModelFailureIsNotContention(args[0]);
             }
@@ -289,6 +290,54 @@ internal static class EmbeddedSearchTests
         }
         f.WaitDisposed();
         Pass("transient SQLite write contention preserves saved results and queued changes");
+    }
+
+    private static void LookupAfterContention(string root)
+    {
+        var f = new Fixture(root, "lookup-after-contention");
+        int attempts = 0;
+        using (var entered = new ManualResetEventSlim())
+        using (var release = new ManualResetEventSlim())
+        using (var recover = new ManualResetEventSlim())
+        using (var search = f.Open())
+        {
+            Expect(Ready(search));
+            f.BeforeEncode = (text, query, token) => {
+                if (query) return;
+                int attempt = Interlocked.Increment(ref attempts);
+                if (attempt == 1) { entered.Set(); Wait(release); }
+                if (attempt == 5) Wait(recover);
+            };
+            f.Memories.Add("alto pendiente");
+            try
+            {
+                Wait(entered);
+                using (var writer = HoldWriter(f))
+                {
+                    release.Set();
+                    WaitFor(() => Volatile.Read(ref attempts) == 4);
+                    Thread.Sleep(200); // Let the last SQLite attempt fail with the lock still held.
+                    Require(Volatile.Read(ref attempts) == 4, "Contention exceeded its retry budget");
+                    writer.Execute("ROLLBACK");
+                }
+                var first = search.FindAsync("consulta", false, CancellationToken.None);
+                WaitFor(() => Volatile.Read(ref attempts) == 5); // The pending ID is now in flight.
+                var concurrent = search.FindAsync("consulta", true, CancellationToken.None);
+                foreach (var lookup in new[] { first, concurrent })
+                {
+                    Require(SpinWait.SpinUntil(() => lookup.IsCompleted, TimeSpan.FromSeconds(2)), "Lookup did not report busy during recovery");
+                    try { lookup.GetAwaiter().GetResult(); throw new Exception("Lookup succeeded with the saved record still unindexed"); }
+                    catch (InvalidOperationException error) { Require(error.Message == IndexBusy, error.Message); }
+                }
+            }
+            finally { release.Set(); recover.Set(); }
+            WaitFor(() => {
+                try { Expect(Find(search), "Recuerdo: alto pendiente"); return true; }
+                catch (InvalidOperationException error) { if (error.Message != IndexBusy) throw; return false; }
+            });
+        }
+        f.WaitDisposed();
+        Pass("lookups after an exhausted retry budget report busy until the saved match is searchable");
     }
 
     private static void BackfillContention(string root)
