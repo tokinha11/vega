@@ -33,6 +33,7 @@ internal static class OverlayTests
             SkipsIndirectAndUnsuccessfulTurns, DiscardsStaleSuggestions, SemanticSearchSettingsRoundTrip,
             AutoSearchRanksBothSources, AutoSearchSkipsOrFailsWithoutMemoryList, AutoSearchDeadline,
             AutoSearchDeadlineIncludesStore, AutoSearchCancel, AutoSearchRejectsStaleResults,
+            AutoSearchEmptyResultsWithUnreadableSettings,
             AutoSearchRejectsChangedChatEngine };
         int passed = 0;
         foreach (Action test in tests)
@@ -1131,6 +1132,28 @@ internal static class OverlayTests
             Complete(w, "respuesta");
             Equal(3, LocalChat.Calls);
             Equal("privado", memories.List().Single().Text);
+        }, memoryStore: () => memories);
+    }
+
+    private static void AutoSearchEmptyResultsWithUnreadableSettings()
+    {
+        var memories = new MemoryStore(Path.Combine(scratch, "empty-unreadable", "memories.sqlite3"));
+        memories.Add("recuerdo no pertinente");
+        WithOverlay(w =>
+        {
+            EnableSearch(true);
+            LocalChat.Scorer = (m, q, texts, c) =>
+            {
+                SettingsStore.Error = new IOException();
+                return Task.FromResult(new[] { .1 });
+            };
+            Submit(w, "consulta sin coincidencias");
+            Wait(() => LocalChat.Calls != 0 || VisibleText(w, "NO SE PUDO RESPONDER"));
+            Equal(1, LocalChat.Calls);
+            Equal("consulta sin coincidencias", LocalChat.Question);
+            Equal(null, LocalChat.PersonalMemories);
+            Equal(false, VisibleText(w, "La búsqueda automática superó los 300 ms. Vega continuará sin contexto recuperado."));
+            Complete(w, "respuesta sin contexto");
         }, memoryStore: () => memories);
     }
 
