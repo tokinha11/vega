@@ -17,11 +17,17 @@ internal static class SearchWindowTests
     private static int Main(string[] args)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        try { KeepsDraftAndConfirmsNewModel(args[0]); Console.WriteLine("Search window: 1/1 passed."); return 0; }
+        try
+        {
+            KeepsDraftAndConfirmsNewModel(args[0], false);
+            KeepsDraftAndConfirmsNewModel(args[0], true);
+            Console.WriteLine("Search window: 2/2 passed.");
+            return 0;
+        }
         catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
     }
 
-    private static void KeepsDraftAndConfirmsNewModel(string scratch)
+    private static void KeepsDraftAndConfirmsNewModel(string scratch, bool clearFirst)
     {
         var store = new SettingsStore(Path.Combine(scratch, "settings.xml"));
         store.Save(new ChatSettings("Vega", "Breve", ChatProvider.Ollama, "", "chat", embeddingModel: "synthetic-a"));
@@ -45,14 +51,23 @@ internal static class SearchWindowTests
             Check(sent.SequenceEqual(new[] { "synthetic-a:primera consulta" }), "Initial search did not use the original model.");
 
             query.Text = "borrador";
-            var settings = (SettingsWindow)Activator.CreateInstance(typeof(SettingsWindow), BindingFlags.Instance | BindingFlags.NonPublic,
-                null, new object[] { store, store.Load() }, null);
-            settings.Saved += (previous, saved) => Program.ApplySearchSettings(search, previous, saved);
-            ((TextBox)Controls(settings).OfType<Label>().Single(l => (string)l.Content == "Modelo de _embeddings en Ollama").Target).Text = "synthetic-b";
-            Click(Controls(settings).OfType<Button>().Single(b => b.IsDefault));
+            if (clearFirst)
+            {
+                SaveModel(search, store, "");
+                Check(search.IsVisible && query.Text == "borrador" && results.Text == "resultado anterior",
+                    "Clearing the model lost the open window, draft or results.");
+                Click(submit);
+                WaitUntilReady(submit);
+                Check(sent.Count == 1 && query.Text == "borrador", "Disabled search sent or lost the draft.");
+                Check(Controls(search).OfType<TextBlock>().Any(t => t.Text == "No hay un modelo de embeddings configurado.") &&
+                    Controls(search).OfType<TextBlock>().Any(t => t.Text == "Elige un modelo de embeddings en «Configuración…»."),
+                    "Disabled search did not disclose the missing model.");
+            }
 
-            Check(store.Load().EmbeddingModel == "synthetic-b", "Settings save did not persist the new model.");
-            Check(search.IsVisible && query.Text == "borrador" && results.Text == "resultado anterior", "Settings save lost the open window, draft or results.");
+            string displayed = results.Text;
+            SaveModel(search, store, "synthetic-b");
+            Check(search.IsVisible && query.Text == "borrador" && results.Text == displayed,
+                "Saving the new model lost the open window, draft or results.");
             Click(submit);
             WaitUntilReady(submit);
             Check(sent.Count == 1, "First submission after changing the model sent the draft without confirmation.");
@@ -63,6 +78,16 @@ internal static class SearchWindowTests
             Check(sent.SequenceEqual(new[] { "synthetic-a:primera consulta", "synthetic-b:borrador" }), "Confirmed draft did not use the newly saved model.");
         }
         finally { if (!closed) search.Close(); }
+    }
+
+    private static void SaveModel(SearchWindow search, SettingsStore store, string model)
+    {
+        var settings = (SettingsWindow)Activator.CreateInstance(typeof(SettingsWindow), BindingFlags.Instance | BindingFlags.NonPublic,
+            null, new object[] { store, store.Load() }, null);
+        settings.Saved += (previous, saved) => Program.ApplySearchSettings(search, previous, saved);
+        ((TextBox)Controls(settings).OfType<Label>().Single(l => (string)l.Content == "Modelo de _embeddings en Ollama").Target).Text = model;
+        Click(Controls(settings).OfType<Button>().Single(b => b.IsDefault));
+        Check(store.Load().EmbeddingModel == model, "Settings save did not persist the new model.");
     }
 
     private static void Click(Button button) { button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }

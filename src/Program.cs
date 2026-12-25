@@ -61,7 +61,7 @@ namespace Vega
         internal static void ApplySearchSettings(SearchWindow search, ChatSettings previous, ChatSettings saved)
         {
             if (previous.EmbeddingModel != saved.EmbeddingModel && search != null &&
-                !(SearchWindow.IsOllamaModel(previous.EmbeddingModel) && SearchWindow.IsOllamaModel(saved.EmbeddingModel)))
+                (previous.EmbeddingModel == SemanticSearch.EmbeddedModel || saved.EmbeddingModel == SemanticSearch.EmbeddedModel))
                 search.Close();
             ConfigureEmbedded(saved.EmbeddingModel);
         }

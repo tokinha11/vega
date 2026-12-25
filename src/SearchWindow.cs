@@ -149,11 +149,6 @@ namespace Vega
             }
         }
 
-        internal static bool IsOllamaModel(string model)
-        {
-            return !string.IsNullOrWhiteSpace(model) && model != SemanticSearch.EmbeddedModel;
-        }
-
         private void Disclose(string model)
         {
             disclosedModel = model;
