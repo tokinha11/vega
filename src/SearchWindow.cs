@@ -104,16 +104,16 @@ namespace Vega
                 string model = await Task.Run(() => SettingsStore.ForCurrentUser().Load().EmbeddingModel, token);
                 token.ThrowIfCancellationRequested();
                 readingSettings = false;
-                bool changed = model != disclosedModel;
-                if (changed) Disclose(model);
+                bool providerChanged = model != disclosedModel && !(IsOllamaModel(model) && IsOllamaModel(disclosedModel));
+                if (model != disclosedModel) Disclose(model);
                 if (string.IsNullOrWhiteSpace(model))
                 {
                     status.Text = "Elige un modelo de embeddings en «Configuración…».";
                     return;
                 }
                 if (!submit) return;
-                // Do not process a query under settings the user has not seen.
-                if (changed)
+                // Do not process a query under a provider the user has not seen.
+                if (providerChanged)
                 {
                     status.Text = "Cambió la configuración de búsqueda. Revisa el aviso y vuelve a buscar.";
                     return;
@@ -144,6 +144,11 @@ namespace Vega
                 pending = null;
                 if (!token.IsCancellationRequested) search.IsEnabled = query.IsEnabled = true;
             }
+        }
+
+        internal static bool IsOllamaModel(string model)
+        {
+            return !string.IsNullOrWhiteSpace(model) && model != SemanticSearch.EmbeddedModel;
         }
 
         private void Disclose(string model)

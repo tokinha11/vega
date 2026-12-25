@@ -141,7 +141,9 @@ namespace Vega
                         settings = SettingsWindow.CreateForCurrentUser();
                         if (settings == null) return;
                         settings.Saved += delegate(ChatSettings previous, ChatSettings saved) {
-                            if (previous.EmbeddingModel != saved.EmbeddingModel && search != null) search.Close();
+                            if (previous.EmbeddingModel != saved.EmbeddingModel && search != null &&
+                                !(SearchWindow.IsOllamaModel(previous.EmbeddingModel) && SearchWindow.IsOllamaModel(saved.EmbeddingModel)))
+                                search.Close();
                             ConfigureEmbedded(saved.EmbeddingModel);
                             overlay.SettingsSaved(previous, saved);
                         };
