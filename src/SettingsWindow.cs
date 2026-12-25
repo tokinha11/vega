@@ -28,6 +28,7 @@ namespace Vega
         private readonly CheckBox useMemories;
         private readonly CheckBox suggestMemories;
         private readonly TextBox embeddingModel;
+        private readonly CheckBox embeddedSearch;
         private readonly CheckBox autoSearch;
 
         public event Action<ChatSettings, ChatSettings> Saved;
@@ -136,9 +137,22 @@ namespace Vega
             memories.Children.Add(Text(suggestionsHelp, 12, Muted));
 
             var semanticSearch = AddSection(form, "Búsqueda semántica");
-            embeddingModel = Input(settings.EmbeddingModel);
+            bool useEmbedded = settings.EmbeddingModel == SemanticSearch.EmbeddedModel;
+            const string embeddedHelp = "Al guardar, Vega indexará tus recuerdos e historial en segundo plano con la CPU, incluso sin búsqueda automática. "
+                + "El índice cifrado se conserva al desactivar esta opción. Requiere instalar EmbeddingGemma; no usa Ollama.";
+            embeddedSearch = new CheckBox { Content = "Usar Embedding_Gemma local (CPU)", IsChecked = useEmbedded,
+                Foreground = Ink, MinHeight = 32, Margin = new Thickness(0, 4, 0, 0),
+                VerticalContentAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(embeddedSearch, "Usar EmbeddingGemma local (CPU)");
+            AutomationProperties.SetHelpText(embeddedSearch, embeddedHelp);
+            semanticSearch.Children.Add(embeddedSearch);
+            semanticSearch.Children.Add(Text(embeddedHelp, 12, Muted));
+            embeddingModel = Input(useEmbedded ? "" : settings.EmbeddingModel);
+            embeddingModel.IsEnabled = !useEmbedded;
+            embeddedSearch.Checked += delegate { embeddingModel.IsEnabled = false; };
+            embeddedSearch.Unchecked += delegate { embeddingModel.IsEnabled = true; };
             AddField(semanticSearch, "Modelo de _embeddings en Ollama", embeddingModel,
-                "La búsqueda manual usa Ollama local para consultar recuerdos e historial guardados, incluso si chateas con Magnitude. "
+                "Si no eliges EmbeddingGemma, la búsqueda usa Ollama local, incluso si chateas con Magnitude. "
                 + "Indica un modelo de embeddings ya instalado; Vega no lo descarga automáticamente.");
             const string autoSearchHelp = "Desactivada por defecto. Al activarla, autorizas procesar recuerdos e historial guardados aunque «Guardar historial» "
                 + "y «Usar recuerdos» estén desactivados. En lugar de todos los recuerdos, Vega envía solo fragmentos relevantes al chat local activo.";
@@ -177,12 +191,20 @@ namespace Vega
 
         private void Save()
         {
+            bool useEmbedded = embeddedSearch.IsChecked == true;
+            if (!useEmbedded && embeddingModel.Text == SemanticSearch.EmbeddedModel)
+            {
+                MessageBox.Show(this, "Para activar el modelo integrado, marca «Usar EmbeddingGemma local (CPU)».",
+                    Title, MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
             ChatSettings saved;
             try
             {
                 saved = new ChatSettings(name.Text, style.Text, (ChatProvider)provider.SelectedItem,
                     magnitude.Text, ollama.Text, saveHistory.IsChecked == true, useMemories.IsChecked == true,
-                    suggestMemories.IsChecked == true, embeddingModel.Text, autoSearch.IsChecked == true);
+                    suggestMemories.IsChecked == true, useEmbedded ? SemanticSearch.EmbeddedModel : embeddingModel.Text,
+                    autoSearch.IsChecked == true);
                 store.Save(saved);
             }
             catch (Exception error)

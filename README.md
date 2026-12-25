@@ -38,7 +38,7 @@ Local rules make no additional model request and may miss indirect or multi-sent
 
 ### Search by meaning
 
-In **Configuración… → Búsqueda semántica**, enter the exact ID of a locally installed Ollama embedding model under **Modelo de embeddings en Ollama** and choose **Guardar**. Use `ollama list` to check installed models. Vega does not download one. Your chat model can still run in Magnitude.
+In **Configuración… → Búsqueda semántica**, choose **Usar EmbeddingGemma local (CPU)** after [installing EmbeddingGemma](embeddings/README.md), or enter the exact ID of an installed model under **Modelo de embeddings en Ollama** (`ollama list`). Choose **Guardar**. Upgrading does not enable EmbeddingGemma, and Vega never downloads a model or falls back to Ollama. The embeddings choice is independent of your chat model; Magnitude chat with EmbeddingGemma search needs no Ollama.
 
 - **Manual:** choose **Buscar en memoria…** from the tray menu. This searches saved personal memories and excerpts from saved conversations without asking the chat model or saving a new turn.
 
@@ -46,7 +46,7 @@ In **Configuración… → Búsqueda semántica**, enter the exact ID of a local
 
 Manual search returns up to five results across all saved turns. Automatic search considers all personal memories and the latest 16 saved turns and returns up to three results. Each history excerpt includes up to 500 UTF-16 units from the question and reply combined. Queries longer than 500 UTF-16 units skip retrieval rather than matching only the beginning of the question.
 
-Both modes send the query and candidate texts to the local Ollama server (`127.0.0.1:11434/api/embed`) after checking the model. Use a trusted server: it may log requests. Vega does not persist a separate vector index.
+With EmbeddingGemma, Vega processes search on your CPU and keeps a DPAPI-protected vector index in the existing SQLite databases. With Ollama, both search modes send the query and candidate texts to the local server (`127.0.0.1:11434/api/embed`) after checking the model; a server may log requests, and this mode does not build a vector index.
 
 ### Conversation memory
 

@@ -13,8 +13,10 @@ internal static class SemanticTests
         int failed = Run("manual ranks both sources across every page", () => Rank(args[0], false))
             + Run("automatic ranks all memories and only the latest 16 turns", () => Rank(args[0], true))
             + Run("cancellation discards the in-flight scores and stops scanning", () => Cancel(args[0]))
-            + Run("empty sources create nothing; low scores do not become results", () => Empty(args[0]));
-        Console.WriteLine("{0} passed, {1} failed", 4 - failed, failed);
+            + Run("empty sources create nothing; low scores do not become results", () => Empty(args[0]))
+            + Run("reserved model never contacts Ollama when unavailable", () => EmbeddedUnavailable(args[0]))
+            + Run("registered local search handles both modes without replacing Ollama", () => EmbeddedDispatch(args[0]));
+        Console.WriteLine("{0} passed, {1} failed", 6 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -113,6 +115,66 @@ internal static class SemanticTests
         Equal(0, SemanticSearch.FindAsync(chat, memories, history, "embedding", "consulta", false,
             CancellationToken.None).GetAwaiter().GetResult().Length);
         Equal("recuerdo", memories.List().Single().Text);
+    }
+
+    private static void EmbeddedUnavailable(string root)
+    {
+        var memories = new MemoryStore(Path.Combine(root, "reserved", "memories.db"));
+        var history = new HistoryStore(Path.Combine(root, "reserved", "history.db"));
+        memories.Add("recuerdo sintético");
+        var thread = history.CreateThread(ChatProvider.Magnitude, "chat", "pregunta", "respuesta");
+        int ollamaCalls = 0;
+        var chat = new LocalChat { Score = (m, q, texts, c) => { ollamaCalls++; return new[] { .9, .8 }; } };
+        foreach (bool automatic in new[] { false, true })
+        {
+            string message = null;
+            try
+            {
+                SemanticSearch.FindAsync(chat, memories, history, "vega://embeddinggemma", "consulta", automatic,
+                    CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (InvalidOperationException error) { message = error.Message; }
+            Equal(0, ollamaCalls);
+            Equal("EmbeddingGemma local no está disponible. Revisa su instalación y la configuración de Vega.", message);
+        }
+        Equal("recuerdo sintético", memories.List().Single().Text);
+        Equal(thread, history.ListThreads().Single().Id);
+    }
+
+    private static void EmbeddedDispatch(string root)
+    {
+        var memories = new MemoryStore(Path.Combine(root, "dispatch", "memories.db"));
+        var history = new HistoryStore(Path.Combine(root, "dispatch", "history.db"));
+        memories.Add("recuerdo sintético");
+        int ollamaCalls = 0, embeddedCalls = 0;
+        using (var cancellation = new CancellationTokenSource())
+        {
+            var chat = new LocalChat { Score = (model, query, texts, token) => {
+                Equal("ollama:installed", model);
+                ollamaCalls++;
+                return new[] { .9 };
+            } };
+            SemanticSearch.EmbeddedLookup = (query, automatic, token) => {
+                Equal("consulta", query);
+                Equal(cancellation.Token, token);
+                embeddedCalls++;
+                return Task.FromResult(new[] { automatic ? "automática" : "manual" });
+            };
+            try
+            {
+                foreach (bool automatic in new[] { false, true })
+                    Equal(automatic ? "automática" : "manual", SemanticSearch.FindAsync(chat, memories, history,
+                        "vega://embeddinggemma", " consulta ", automatic, cancellation.Token).GetAwaiter().GetResult().Single());
+                Equal(2, embeddedCalls);
+                Equal(0, ollamaCalls);
+                Equal("Recuerdo: recuerdo sintético", SemanticSearch.FindAsync(chat, memories, history,
+                    "ollama:installed", "consulta", false, cancellation.Token).GetAwaiter().GetResult().Single());
+                Equal(2, embeddedCalls);
+                Equal(1, ollamaCalls);
+            }
+            finally { SemanticSearch.EmbeddedLookup = null; }
+        }
+        Equal("recuerdo sintético", memories.List().Single().Text);
     }
 
     private static int Run(string name, Action test)

@@ -1016,7 +1016,7 @@ internal static class OverlayTests
         SettingsStore.Error = null;
         SettingsStore.Current = new ChatSettings("Nova", "Breve", ChatProvider.Magnitude, "magnitude:small", "local:small");
         const string model = "nomic-embed-text:latest";
-        for (int step = 0; step < 3; step++)
+        for (int step = 0; step < 4; step++)
         {
             var window = SettingsWindow.CreateForCurrentUser();
             try
@@ -1027,19 +1027,29 @@ internal static class OverlayTests
                 Equal(label, AutomationProperties.GetLabeledBy(input));
                 var option = Controls(window).OfType<CheckBox>().Single(c =>
                     AutomationProperties.GetName(c) == "Activar búsqueda automática");
-                Equal(true, input.IsTabStop && option.IsTabStop);
-                Equal("La búsqueda manual usa Ollama local para consultar recuerdos e historial guardados, incluso si chateas con Magnitude. "
+                var local = Controls(window).OfType<CheckBox>().Single(c =>
+                    AutomationProperties.GetName(c) == "Usar EmbeddingGemma local (CPU)");
+                Equal(true, input.IsTabStop && local.IsTabStop && option.IsTabStop);
+                Equal("Al guardar, Vega indexará tus recuerdos e historial en segundo plano con la CPU, incluso sin búsqueda automática. "
+                    + "El índice cifrado se conserva al desactivar esta opción. Requiere instalar EmbeddingGemma; no usa Ollama.", AutomationProperties.GetHelpText(local));
+                Equal("Si no eliges EmbeddingGemma, la búsqueda usa Ollama local, incluso si chateas con Magnitude. "
                     + "Indica un modelo de embeddings ya instalado; Vega no lo descarga automáticamente.", AutomationProperties.GetHelpText(input));
                 Equal("Desactivada por defecto. Al activarla, autorizas procesar recuerdos e historial guardados aunque «Guardar historial» "
                     + "y «Usar recuerdos» estén desactivados. En lugar de todos los recuerdos, Vega envía solo fragmentos relevantes al chat local activo.",
                     AutomationProperties.GetHelpText(option));
                 Equal(step == 1 ? model : "", input.Text);
-                Equal(step == 1, option.IsChecked);
-                if (step == 2) continue;
+                Equal(step == 2, local.IsChecked);
+                Equal(step != 2, input.IsEnabled);
+                Equal(step == 1 || step == 2, option.IsChecked);
+                if (step == 3) continue;
                 input.Text = step == 0 ? model : "";
-                option.IsChecked = step == 0;
+                local.IsChecked = step == 1;
+                option.IsChecked = step < 2;
                 Controls(window).OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Equal(step == 0 ? model : step == 1 ? "vega://embeddinggemma" : "", SettingsStore.Current.EmbeddingModel);
                 Equal(ChatProvider.Magnitude, SettingsStore.Current.Provider);
+                Equal("magnitude:small", SettingsStore.Current.MagnitudeModelId);
+                Equal("local:small", SettingsStore.Current.OllamaModelId);
                 Equal(false, SettingsStore.Current.SaveHistory);
                 Equal(false, SettingsStore.Current.UseMemories);
             }

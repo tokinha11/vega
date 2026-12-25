@@ -7,4 +7,6 @@ if not exist bin mkdir bin
 "%fx%\csc.exe" /nologo /target:winexe /optimize+ /codepage:65001 /out:bin\Vega.exe ^
  /lib:"%fx%\WPF","%speech%" /reference:WindowsBase.dll,PresentationCore.dll,PresentationFramework.dll,System.Xaml.dll,System.Speech.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Security.dll ^
  src\*.cs
+if errorlevel 1 exit /b %errorlevel%
+copy /y embeddings\runtime.config bin\Vega.exe.config >nul
 exit /b %errorlevel%

@@ -1,8 +1,10 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Xml;
 using Forms = System.Windows.Forms;
 using Point = System.Windows.Point;
 
@@ -37,10 +39,35 @@ namespace Vega
             }
         }
 
+        private static EmbeddedSearch embedded;
+
+        private static void ConfigureEmbedded(string model)
+        {
+            if (model == SemanticSearch.EmbeddedModel)
+            {
+                if (embedded != null) return;
+                try { embedded = new EmbeddedSearch(MemoryStore.ForCurrentUser(), HistoryStore.ForCurrentUser()); }
+                catch (Exception error) { if (!MemoryStore.IsStorageError(error)) throw; return; }
+                SemanticSearch.EmbeddedLookup = embedded.FindAsync;
+            }
+            else if (embedded != null)
+            {
+                SemanticSearch.EmbeddedLookup = null;
+                embedded.Dispose();
+                embedded = null;
+            }
+        }
+
         [STAThread]
         static void Main()
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            try { ConfigureEmbedded(SettingsStore.ForCurrentUser().Load().EmbeddingModel); }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException || error is XmlException)) throw;
+                // The normal settings reader reports the error when settings are needed.
+            }
             var overlay = new Overlay();
             var handle = new WindowInteropHelper(overlay).EnsureHandle();
             var source = HwndSource.FromHwnd(handle);
@@ -113,7 +140,11 @@ namespace Vega
                     {
                         settings = SettingsWindow.CreateForCurrentUser();
                         if (settings == null) return;
-                        settings.Saved += overlay.SettingsSaved;
+                        settings.Saved += delegate(ChatSettings previous, ChatSettings saved) {
+                            if (previous.EmbeddingModel != saved.EmbeddingModel && search != null) search.Close();
+                            ConfigureEmbedded(saved.EmbeddingModel);
+                            overlay.SettingsSaved(previous, saved);
+                        };
                         settings.Closed += delegate { settings = null; };
                         settings.Show();
                     }
@@ -131,7 +162,10 @@ namespace Vega
                 bool registered = RegisterHotKey(handle, HotkeyId, CtrlShiftNoRepeat, (uint)Forms.Keys.Space);
                 if (registered) tray.Text = "Vega · Ctrl + Mayús + Espacio";
                 else tray.ShowBalloonTip(4000, "Vega", "Atajo no disponible. Usa el icono de la bandeja.", Forms.ToolTipIcon.Info);
-                app.Exit += delegate { if (registered) UnregisterHotKey(handle, HotkeyId); };
+                app.Exit += delegate {
+                    ConfigureEmbedded(null);
+                    if (registered) UnregisterHotKey(handle, HotkeyId);
+                };
                 invoke();
                 app.Run();
             }

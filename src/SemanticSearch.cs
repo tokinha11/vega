@@ -8,6 +8,9 @@ namespace Vega
 {
     internal static class SemanticSearch
     {
+        internal const string EmbeddedModel = "vega://embeddinggemma";
+        internal static volatile Func<string, bool, CancellationToken, Task<string[]>> EmbeddedLookup = null;
+
         private const int BatchSize = 16;
         private const int ExcerptLimit = 500;
         private const double RelevanceFloor = 0.5;
@@ -22,6 +25,13 @@ namespace Vega
                 string prompt = query.Trim();
                 if (prompt.Length > ExcerptLimit)
                     throw new InvalidOperationException("La consulta de búsqueda supera las 500 unidades UTF-16.");
+                if (model == EmbeddedModel)
+                {
+                    var lookup = EmbeddedLookup;
+                    if (lookup == null)
+                        throw new InvalidOperationException("EmbeddingGemma local no está disponible. Revisa su instalación y la configuración de Vega.");
+                    return await lookup(prompt, automatic, token).ConfigureAwait(false);
+                }
                 int limit = automatic ? 3 : 5;
                 var best = new List<Tuple<double, string>>(limit);
                 var batch = new List<Tuple<string, string>>(BatchSize);
