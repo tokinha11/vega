@@ -58,6 +58,14 @@ namespace Vega
             }
         }
 
+        internal static void ApplySearchSettings(SearchWindow search, ChatSettings previous, ChatSettings saved)
+        {
+            if (previous.EmbeddingModel != saved.EmbeddingModel && search != null &&
+                !(SearchWindow.IsOllamaModel(previous.EmbeddingModel) && SearchWindow.IsOllamaModel(saved.EmbeddingModel)))
+                search.Close();
+            ConfigureEmbedded(saved.EmbeddingModel);
+        }
+
         [STAThread]
         static void Main()
         {
@@ -141,10 +149,7 @@ namespace Vega
                         settings = SettingsWindow.CreateForCurrentUser();
                         if (settings == null) return;
                         settings.Saved += delegate(ChatSettings previous, ChatSettings saved) {
-                            if (previous.EmbeddingModel != saved.EmbeddingModel && search != null &&
-                                !(SearchWindow.IsOllamaModel(previous.EmbeddingModel) && SearchWindow.IsOllamaModel(saved.EmbeddingModel)))
-                                search.Close();
-                            ConfigureEmbedded(saved.EmbeddingModel);
+                            ApplySearchSettings(search, previous, saved);
                             overlay.SettingsSaved(previous, saved);
                         };
                         settings.Closed += delegate { settings = null; };

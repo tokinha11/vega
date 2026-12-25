@@ -21,7 +21,10 @@ namespace Vega
         private CancellationTokenSource pending;
         private string disclosedModel;
 
-        internal SearchWindow()
+        internal SearchWindow() : this(() => SettingsStore.ForCurrentUser().Load(), (model, text, token) =>
+            SemanticSearch.FindAsync(new LocalChat(), MemoryStore.ForCurrentUser(), HistoryStore.ForCurrentUser(), model, text, false, token)) { }
+
+        internal SearchWindow(Func<ChatSettings> loadSettings, Func<string, string, CancellationToken, Task<string[]>> find)
         {
             Title = "Buscar en memoria de Vega";
             FontFamily = new FontFamily("Segoe UI Variable, Segoe UI");
@@ -76,8 +79,8 @@ namespace Vega
             AutomationProperties.SetName(results, "Resultados de búsqueda");
             layout.Children.Add(results);
 
-            ContentRendered += async delegate { await SearchAsync(false); if (IsVisible) query.Focus(); };
-            search.Click += async delegate { await SearchAsync(true); };
+            ContentRendered += async delegate { await SearchAsync(false, loadSettings, find); if (IsVisible) query.Focus(); };
+            search.Click += async delegate { await SearchAsync(true, loadSettings, find); };
             close.Click += delegate { Close(); };
             PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
                 if (e.Key != Key.Escape) return;
@@ -87,7 +90,8 @@ namespace Vega
             Closed += delegate { if (pending != null) pending.Cancel(); };
         }
 
-        private async Task SearchAsync(bool submit)
+        private async Task SearchAsync(bool submit, Func<ChatSettings> loadSettings,
+            Func<string, string, CancellationToken, Task<string[]>> find)
         {
             if (pending != null) return;
             string text = query.Text;
@@ -101,26 +105,25 @@ namespace Vega
             bool readingSettings = true;
             try
             {
-                string model = await Task.Run(() => SettingsStore.ForCurrentUser().Load().EmbeddingModel, token);
+                string model = await Task.Run(() => loadSettings().EmbeddingModel, token);
                 token.ThrowIfCancellationRequested();
                 readingSettings = false;
-                bool providerChanged = model != disclosedModel && !(IsOllamaModel(model) && IsOllamaModel(disclosedModel));
-                if (model != disclosedModel) Disclose(model);
+                bool changed = model != disclosedModel;
+                if (changed) Disclose(model);
                 if (string.IsNullOrWhiteSpace(model))
                 {
                     status.Text = "Elige un modelo de embeddings en «Configuración…».";
                     return;
                 }
                 if (!submit) return;
-                // Do not process a query under a provider the user has not seen.
-                if (providerChanged)
+                // Do not process a query under settings the user has not seen.
+                if (changed)
                 {
                     status.Text = "Cambió la configuración de búsqueda. Revisa el aviso y vuelve a buscar.";
                     return;
                 }
                 status.Text = "Buscando en recuerdos e historial…";
-                var matches = await SemanticSearch.FindAsync(new LocalChat(), MemoryStore.ForCurrentUser(),
-                    HistoryStore.ForCurrentUser(), model, text, false, token);
+                var matches = await find(model, text, token);
                 token.ThrowIfCancellationRequested();
                 results.Text = string.Join("\n\n", matches);
                 results.ScrollToHome();
