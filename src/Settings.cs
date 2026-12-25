@@ -45,6 +45,8 @@ namespace Vega
 
     internal sealed class SettingsStore
     {
+        private const string EmbeddedModel = "vega://embeddinggemma";
+        private const string EmbeddedOptInElement = "useEmbeddedEmbeddings";
         private readonly string path;
 
         public SettingsStore(string path)
@@ -85,14 +87,21 @@ namespace Vega
             var suggestMemories = suggestions != null && !suggestions.HasElements && bool.TryParse(suggestions.Value, out enabled) && enabled;
             var search = root.Element("autoSearch");
             var autoSearch = search != null && !search.HasElements && bool.TryParse(search.Value, out enabled) && enabled;
+            var embedded = root.Element(EmbeddedOptInElement);
+            var useEmbedded = embedded != null && !embedded.HasElements && bool.TryParse(embedded.Value, out enabled) && enabled;
+            var embeddingModel = (string)root.Element("embeddingModel");
+            // Legacy Ollama model text cannot authorize local indexing.
+            if (useEmbedded) embeddingModel = EmbeddedModel;
+            else if (embeddingModel == EmbeddedModel) embeddingModel = "";
             return new ChatSettings((string)root.Element("assistantName"), (string)root.Element("responseStyle"),
                 provider == "Ollama" ? ChatProvider.Ollama : ChatProvider.Magnitude,
                 (string)root.Element("magnitudeModelId"), (string)root.Element("ollamaModelId"), saveHistory, useMemories,
-                suggestMemories, (string)root.Element("embeddingModel"), autoSearch);
+                suggestMemories, embeddingModel, autoSearch);
         }
 
         public void Save(ChatSettings settings)
         {
+            var useEmbedded = settings.EmbeddingModel == EmbeddedModel;
             var root = new XElement("settings",
                 new XElement("assistantName", settings.AssistantName),
                 new XElement("responseStyle", settings.ResponseStyle),
@@ -102,7 +111,8 @@ namespace Vega
                 new XElement("saveHistory", settings.SaveHistory),
                 new XElement("useMemories", settings.UseMemories),
                 new XElement("suggestMemories", settings.SuggestMemories),
-                new XElement("embeddingModel", settings.EmbeddingModel),
+                new XElement("embeddingModel", useEmbedded ? "" : settings.EmbeddingModel),
+                useEmbedded ? new XElement(EmbeddedOptInElement, true) : null,
                 new XElement("autoSearch", settings.AutoSearch));
 
             Directory.CreateDirectory(Path.GetDirectoryName(path));

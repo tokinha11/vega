@@ -4,6 +4,8 @@ using Vega;
 
 internal static class SettingsTests
 {
+    private const string EmbeddedModel = "vega://embeddinggemma";
+
     private static int Main(string[] args)
     {
         var path = Path.Combine(args[0], "Vega", "settings.xml");
@@ -19,7 +21,9 @@ internal static class SettingsTests
         failed += Run("system prompt uses the configured name and style", SystemPrompt);
         failed += Run("suggestions opt-in round-trips independently", delegate { SuggestMemories(path); });
         failed += Run("semantic search settings round-trip independently", delegate { SemanticSearch(path); });
-        Console.WriteLine("{0} passed, {1} failed", 11 - failed, failed);
+        failed += Run("legacy embedding model collision does not opt in", delegate { LegacyEmbeddedModel(path); });
+        failed += Run("explicit embedded opt-in survives reopening", delegate { EmbeddedOptIn(path); });
+        Console.WriteLine("{0} passed, {1} failed", 13 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -145,6 +149,37 @@ internal static class SettingsTests
             Equal(model, (string)saved.Element("embeddingModel"));
             Equal(value == "true" ? "true" : "false", (string)saved.Element("autoSearch"));
         }
+    }
+
+    private static void LegacyEmbeddedModel(string path)
+    {
+        var store = new SettingsStore(path);
+        foreach (var autoSearch in new[] { "", "<autoSearch>true</autoSearch>" })
+        {
+            var xml = "<settings><provider>Magnitude</provider><embeddingModel>" + EmbeddedModel +
+                "</embeddingModel>" + autoSearch + "</settings>";
+            File.WriteAllText(path, xml);
+            var loaded = store.Load();
+            Equal(xml, File.ReadAllText(path));
+            Equal("", loaded.EmbeddingModel);
+            Equal(autoSearch.Length != 0, loaded.AutoSearch);
+            store.Save(loaded);
+            var reopened = store.Load();
+            Equal("", reopened.EmbeddingModel);
+            Equal(loaded.AutoSearch, reopened.AutoSearch);
+        }
+    }
+
+    private static void EmbeddedOptIn(string path)
+    {
+        var store = new SettingsStore(path);
+        store.Save(new ChatSettings(null, null, ChatProvider.Magnitude, null, null,
+            embeddingModel: EmbeddedModel));
+        var reopened = new SettingsStore(path).Load();
+        Equal(EmbeddedModel, reopened.EmbeddingModel);
+        Equal(false, reopened.AutoSearch);
+        var saved = System.Xml.Linq.XElement.Load(path);
+        Equal("", (string)saved.Element("embeddingModel"));
     }
 
     private static void RoundTrip(string path)
