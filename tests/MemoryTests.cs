@@ -58,6 +58,8 @@ internal static class MemoryTests
         ComparisonIs(MemoryMatch.PossibleContradiction, "Yo prefiero el té", "Yo no prefiero el té");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como aprendiz", "No trabajo como aprendiz");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como médico de urgencias", "No trabajo como médico de urgencias");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como médico general", "No trabajo como médico general");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como ingeniero", "No trabajo como ingeniero");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo trabajo como traductor", "No tengo trabajo como traductor");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo experiencia como docente", "No tengo experiencia como docente");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Mi gato se llama Nube", "Mi gato no se llama Nube");
