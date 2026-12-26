@@ -1,4 +1,4 @@
-# Vega · Singularity
+# Vega · Luz
 
 Build the Windows tray app from a command prompt at the repository root:
 
@@ -15,8 +15,15 @@ Start Magnitude or Ollama and download a local chat model. Vega does not install
 
 - Right-click the tray icon and choose **Configuración…**. Set the assistant's name and response style, choose **Magnitude** or **Ollama**, and enter the exact model ID for each engine. You can leave an ID blank during download. **Guardar** stores the preferences for your Windows account in `%LOCALAPPDATA%\Vega\settings.xml`; **Cancelar** discards your edits.
 - Press **Ctrl + Shift + Space** or click the Vega tray icon to show the overlay. If the shortcut is already taken, use the tray icon.
+- Click the orb to open or fold the question panel. Drag the orb or focus it and use the arrow keys to move it. It starts at the bottom right and remembers its position while Vega runs.
 - Type a question and press **Enter**. Vega sends your configured identity, recent completed turns, and your new question to the selected local engine. Answers stream into the overlay. Voice input is not supported.
 - Press **Esc** to cancel and hide Vega without losing completed turns. Right-click the tray icon and choose **Nueva conversación** to clear the conversation and draft, or **Salir de Vega** to exit.
+
+### Ask about a screen region
+
+Choose **Recortar pantalla** or **Seleccionar texto** and mark a region containing text. Drag with the mouse, or use the arrow keys to position the frame, **Shift + arrows** to resize it and **Enter** to review. Windows OCR runs locally using an installed recognition language. Review the recognized text before attaching it; for text selection, highlight just the passage you want. Remove the attachment if the preview includes anything sensitive. **Esc** cancels selection.
+
+Only the reviewed text accompanies your question, not the image. This is not visual analysis. The attachment is for one request: Vega does not save that exchange in history, suggest memories from it or reuse it in later turns. Your configured local server may log requests.
 
 ### Personal memories
 

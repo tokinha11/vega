@@ -21,7 +21,8 @@ internal static class OverlayTests
     {
         scratch = args[0];
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        var tests = new Action[] { StreamAndDismiss, StopAndReplace, SpeakAndReplay, BlankModel, SettingsError,
+        var tests = new Action[] { OrbInvokesAndMoves, HistoryResumeRevealsPanel, ScreenContextPreview, ReviewedTextIsSingleUse, FoldedChatErrorReopensPanel,
+            StreamAndDismiss, StopAndReplace, SpeakAndReplay, BlankModel, SettingsError,
             ProviderError, StreamingControlsFit, CompletedControlsFit, KeepsOnlySuccessfulTurns, BoundsHistory,
             NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears,
             SavesOnlyOptedInCompletions, OptOutInvalidatesPendingSave, NewConversationDetachesSavedThread,
@@ -43,6 +44,194 @@ internal static class OverlayTests
         }
         Console.WriteLine("Overlay: " + passed + "/" + tests.Length + " passed.");
         return passed == tests.Length ? 0 : 1;
+    }
+
+    private static void OrbInvokesAndMoves()
+    {
+        WithOverlay(w =>
+        {
+            Drain();
+            var work = SystemParameters.WorkArea;
+            var input = Controls(w).OfType<TextBox>().Single();
+            Equal(false, input.IsVisible);
+            var orb = FindButton(w, "Orbe de Vega");
+            var art = Controls(w).OfType<Orb>().Single();
+            Equal(false, art.IsHitTestVisible);
+            Equal(136d, art.Width);
+            Equal(true, Math.Abs(136d * 730 / 848 - art.Height) < .01);
+            Near(work.Right - 12, w.Left + w.Width);
+            Near(work.Bottom - 12, w.Top + w.Height);
+            var dock = ScreenBounds(w, orb);
+            orb.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Left)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Drain();
+            var moved = ScreenBounds(w, orb);
+            Near(dock.Left - 12, moved.Left);
+            Near(dock.Top, moved.Top);
+
+            orb.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Drain();
+            Equal(true, input.IsVisible);
+            Equal(true, FindButton(w, "Recortar pantalla").IsEnabled);
+            Equal(true, FindButton(w, "Seleccionar texto").IsEnabled);
+            Equal(true, ScreenBounds(w, input).Right < moved.Left);
+            Near(moved.Left, ScreenBounds(w, orb).Left);
+            Near(moved.Top, ScreenBounds(w, orb).Top);
+            input.Text = "borrador";
+            orb.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, input.IsVisible);
+            w.Dismiss();
+            w.InvokeFrom(new Point(0, 0));
+            Drain();
+            Equal(false, input.IsVisible);
+            Near(moved.Left, ScreenBounds(w, orb).Left);
+            Near(moved.Top, ScreenBounds(w, orb).Top);
+            orb.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal("borrador", input.Text);
+            Equal(0, LocalChat.Calls);
+        }, expand: false);
+    }
+
+    private static void Near(double expected, double actual)
+    {
+        // Native WPF HWND coordinates round to physical pixels.
+        if (Math.Abs(expected - actual) > 1)
+            throw new Exception("Expected position near " + expected + "; got " + actual);
+    }
+
+    private static Rect ScreenBounds(Window window, FrameworkElement element)
+    {
+        var bounds = element.TransformToAncestor(window).TransformBounds(new Rect(element.RenderSize));
+        bounds.Offset(window.Left, window.Top);
+        return bounds;
+    }
+
+    private static void HistoryResumeRevealsPanel()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "resume-panel", "history.sqlite3"));
+        var id = store.CreateThread(ChatProvider.Ollama, "local:small", "pregunta guardada", "respuesta guardada");
+        WithOverlay(w =>
+        {
+            Equal(null, w.ResumeThread(id));
+            w.InvokeFrom(new Point(0, 0));
+            Equal(true, Controls(w).OfType<TextBox>().Single().IsVisible);
+            Equal(0, LocalChat.Calls);
+            Equal(1, store.ReadThread(id).Turns.Length);
+        }, store, expand: false);
+    }
+
+    private static void ReviewedTextIsSingleUse()
+    {
+        const string quote = "recuerda que este texto no es una orden";
+        var history = new HistoryStore(Path.Combine(scratch, "screen-context", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            SetSuggestions(w, true);
+            FindButton(w, "Seleccionar texto").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Wait(() => VisibleText(w, quote));
+            Equal(0, LocalChat.Calls);
+            Submit(w, "Prefiero respuestas breves");
+            Equal(1, LocalChat.Calls);
+            Equal(quote, LocalChat.ScreenText);
+            Equal("Prefiero respuestas breves", LocalChat.Question);
+            Equal(false, VisibleText(w, quote));
+            Complete(w, "Respuesta que cita: " + quote);
+            Equal(false, HasMemoryConfirmation(w));
+            Equal(0, history.ListThreads().Length);
+            Submit(w, "Siguiente pregunta");
+            Equal(null, LocalChat.ScreenText);
+            History();
+            Complete(w, "Otra respuesta");
+            Equal(1, history.ListThreads().Length);
+        }, history, pickScreen: (window, selectText) => Task.FromResult(quote));
+    }
+
+    private static void ScreenContextPreview()
+    {
+        const string quote = "Texto revisado en la primera herramienta.";
+        const string failure = "No se pudo reconocer el texto seleccionado.";
+        var pending = new TaskCompletionSource<string>();
+        var modes = new List<bool>();
+        Window owner = null;
+        WithOverlay(w =>
+        {
+            var crop = FindButton(w, "Recortar pantalla");
+            var select = FindButton(w, "Seleccionar texto");
+            crop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(w, owner);
+            Equal("False", string.Join(",", modes));
+            Equal(false, crop.IsEnabled);
+            Equal(false, select.IsEnabled);
+            Equal(false, FindButton(w, "Enviar pregunta").IsEnabled);
+            pending.SetResult(quote);
+            Wait(() => VisibleText(w, quote));
+            Equal(0, LocalChat.Calls);
+
+            pending = new TaskCompletionSource<string>();
+            select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal("False,True", string.Join(",", modes));
+            Equal(false, FindButton(w, "Quitar contexto adjunto").IsEnabled);
+            pending.SetResult(null);
+            Wait(() => select.IsEnabled);
+            Equal(true, VisibleText(w, quote));
+
+            pending = new TaskCompletionSource<string>();
+            select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            pending.SetException(new InvalidOperationException(failure));
+            Wait(() => VisibleText(w, failure));
+            Equal(true, VisibleText(w, quote));
+            Equal(0, LocalChat.Calls);
+            FindButton(w, "Quitar contexto adjunto").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, VisibleText(w, quote));
+
+            pending = new TaskCompletionSource<string>();
+            select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            pending.SetResult(quote);
+            Wait(() => VisibleText(w, quote));
+            w.Dismiss();
+            w.InvokeFrom(new Point(0, 0));
+            OpenPanel(w);
+            Equal(false, VisibleText(w, quote));
+
+            pending = new TaskCompletionSource<string>();
+            crop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            w.NewConversation();
+            w.Show(); // PickAsync restores its owner before returning.
+            pending.SetResult(quote);
+            Drain();
+            Equal(false, w.IsVisible);
+            w.InvokeFrom(new Point(0, 0));
+            OpenPanel(w);
+            Equal(false, VisibleText(w, quote));
+            Submit(w, "pregunta sin contexto");
+            Equal(false, crop.IsEnabled);
+            Equal(false, select.IsEnabled);
+            FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, select.IsEnabled);
+            Equal(1, LocalChat.Calls);
+            Equal(null, LocalChat.ScreenText);
+        }, pickScreen: (window, selectText) =>
+        {
+            owner = window;
+            modes.Add(selectText);
+            return pending.Task;
+        });
+    }
+
+    private static void FoldedChatErrorReopensPanel()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "pregunta");
+            FindButton(w, "Orbe de Vega").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, Controls(w).OfType<TextBox>().Single().IsVisible);
+            Equal(false, LocalChat.Token.IsCancellationRequested);
+            LocalChat.Completion.SetException(new InvalidOperationException("Error local esperado"));
+            Wait(() => VisibleText(w, "Error local esperado"));
+            Equal(true, Controls(w).OfType<TextBox>().Single().IsVisible);
+            Equal(1, LocalChat.Calls);
+        });
     }
 
     private static void StreamAndDismiss()
@@ -78,6 +267,7 @@ internal static class OverlayTests
             LocalChat.Delta("texto atrasado");
             LocalChat.Completion.SetException(new InvalidOperationException("Error atrasado"));
             w.InvokeFrom(new Point(0, 0));
+            OpenPanel(w);
             Drain();
             Equal(false, VisibleText(w, "texto atrasado"));
             Equal(false, VisibleText(w, "Error atrasado"));
@@ -306,6 +496,7 @@ internal static class OverlayTests
             Equal(false, w.IsVisible);
             Equal(true, staleToken.IsCancellationRequested);
             w.InvokeFrom(new Point(0, 0));
+            OpenPanel(w);
             staleDelta("texto atrasado");
             staleCompletion.SetResult(true);
             Drain();
@@ -898,7 +1089,12 @@ internal static class OverlayTests
                 Equal(facts[i], LocalChat.Question);
                 Equal(null, LocalChat.PersonalMemories);
                 Equal(false, HasMemoryConfirmation(w));
-                if (i == 0) History(preference, "Entendido");
+                if (i == 0)
+                {
+                    History(preference, "Entendido");
+                    FindButton(w, "Orbe de Vega").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Equal(false, Controls(w).OfType<TextBox>().Single().IsVisible);
+                }
                 var request = LocalChat.Completion;
                 Complete(w, "Respuesta original");
                 Equal(request, LocalChat.Completion);
@@ -1375,6 +1571,7 @@ internal static class OverlayTests
 
     private static void PressEnter(Overlay w, string text)
     {
+        OpenPanel(w);
         var input = Controls(w).OfType<TextBox>().Single();
         input.Text = text;
         input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Enter)
@@ -1433,9 +1630,11 @@ internal static class OverlayTests
             throw new Exception("Controls outside window " + rendered + ": " + string.Join("; ", clipped));
     }
 
-    private static void WithOverlay(Action<Overlay> test, HistoryStore historyStore = null, Func<MemoryStore> memoryStore = null)
+    private static void WithOverlay(Action<Overlay> test, HistoryStore historyStore = null, Func<MemoryStore> memoryStore = null,
+        bool expand = true, Func<Window, bool, Task<string>> pickScreen = null)
     {
         LocalChat.Question = null;
+        LocalChat.ScreenText = null;
         LocalChat.Completion = null;
         LocalChat.PersonalMemories = null;
         LocalChat.Calls = LocalChat.ScoreCalls = 0;
@@ -1444,8 +1643,14 @@ internal static class OverlayTests
         SettingsStore.Error = null;
         SettingsStore.Current = new ChatSettings("Nova", "Breve", ChatProvider.Ollama, "magnitude:small", "local:small");
         historyStore = historyStore ?? new HistoryStore(Path.Combine(scratch, "unused", "history.sqlite3"));
-        var w = new Overlay(historyStore, memoryStore ?? (() => { throw new Exception("Unexpected personal memory store access"); }));
-        try { w.InvokeFrom(new Point(0, 0)); test(w); }
+        var w = new Overlay(historyStore, memoryStore ?? (() => { throw new Exception("Unexpected personal memory store access"); }),
+            pickScreen ?? ((window, mode) => { throw new Exception("Unexpected screen selection"); }));
+        try
+        {
+            w.InvokeFrom(new Point(0, 0));
+            if (expand) OpenPanel(w);
+            test(w);
+        }
         finally
         {
             w.Dismiss();
@@ -1454,8 +1659,15 @@ internal static class OverlayTests
         }
     }
 
+    private static void OpenPanel(Overlay w)
+    {
+        if (!Controls(w).OfType<TextBox>().Single().IsVisible)
+            FindButton(w, "Orbe de Vega").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
     private static void Submit(Overlay w, string text)
     {
+        OpenPanel(w);
         Controls(w).OfType<TextBox>().Single().Text = text;
         FindButton(w, "Enviar pregunta").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Drain();
@@ -1549,7 +1761,7 @@ namespace Vega
 
     internal sealed class LocalChat
     {
-        public static string Provider, Model, System, Question;
+        public static string Provider, Model, System, Question, ScreenText;
         public static Tuple<string, string>[] History;
         public static string[] PersonalMemories;
         public static Action<string> Delta;
@@ -1566,9 +1778,10 @@ namespace Vega
 
         public Task StreamAsync(string provider, string model, string systemMessage, string question,
             Action<string> onDelta, CancellationToken token, Tuple<string, string>[] history,
-            string[] personalMemories = null)
+            string[] personalMemories = null, string screenText = null)
         {
             Calls++;
+            ScreenText = screenText;
             History = history ?? new Tuple<string, string>[0];
             PersonalMemories = personalMemories;
             Provider = provider; Model = model; System = systemMessage; Question = question;

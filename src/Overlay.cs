@@ -28,7 +28,10 @@ namespace Vega
         private const string IdleLabel = "Lista para responder";
         private const string SendLabel = "Enviar pregunta";
         private const string StopLabel = "Detener";
-        private const double Gutter = 28;
+        private const double Edge = 12;
+        private const double DockWidth = 136;
+        private const double DockHeight = DockWidth * 730 / 848;
+        private const double DragThreshold = 5;
         private const int SearchBudgetMs = 300;
 
         private static readonly Brush Ink = BrushOf("#EDF5FF");
@@ -38,18 +41,29 @@ namespace Vega
         private static readonly Brush Hover = BrushOf("#273551");
 
         private readonly Canvas canvas = new Canvas();
-        private readonly Grid content = new Grid();
-        private readonly Orb orb = new Orb();
+        private readonly Canvas dock = new Canvas { Width = DockWidth, Height = DockHeight };
+        private readonly Orb orb = new Orb { Width = DockWidth, Height = DockHeight };
+        private readonly Button orbButton;
         private readonly StackPanel lower = new StackPanel();
-        private readonly TranslateTransform rise = new TranslateTransform();
-        private readonly ScaleTransform scale = new ScaleTransform(1, 1);
-        private readonly TranslateTransform reveal = new TranslateTransform();
+        private readonly Border panel;
+        private readonly Brush fieldBackground = BrushOf("#101927");
+        private readonly Brush fieldEdge = BrushOf("#7391B7");
+        private readonly Button cropScreen, selectScreenText, removeScreenContext;
+        private readonly Border contextPreview;
+        private readonly TextBlock contextQuote = Text("", 12, Muted);
+        private readonly TextBlock contextError = Text("", 12, Ink);
+        private readonly Func<Window, bool, Task<string>> pickScreen;
+        private string screenContext;
+        private bool pickingScreen, keepScreenSelection;
+        private Point? dockPosition, pointerStart;
+        private Point dragOrigin;
+        private bool dragging;
         private readonly TextBlock status = Text("", 11, BrushOf("#CCE3FF"));
         private readonly ScaleTransform[] signal = new ScaleTransform[3];
         private readonly TextBox prompt = new TextBox();
         private readonly Button send;
-        private readonly Viewbox sendIcon = DrawIcon("M 12,19 L 12,5 M 6,11 L 12,5 L 18,11", 20, Ink);
-        private readonly Viewbox stopIcon = DrawIcon("M 6,6 H 18 V 18 H 6 Z", 20, Ink);
+        private readonly Viewbox sendIcon = DrawIcon("M 12,19 L 12,5 M 6,11 L 12,5 L 18,11", 18, BrushOf("#0C2532"));
+        private readonly Viewbox stopIcon = DrawIcon("M 6,6 H 18 V 18 H 6 Z", 18, BrushOf("#0C2532"));
         private readonly Button replay;
         private readonly Button close;
         private readonly Border answer;
@@ -75,14 +89,15 @@ namespace Vega
         private string lastAssistantName;
         private CancellationTokenSource request;
         private SpeechSynthesizer speech;
-        private bool arriving;
 
         public Overlay() : this(null) { }
 
-        internal Overlay(HistoryStore historyStore, Func<MemoryStore> memoryStore = null)
+        internal Overlay(HistoryStore historyStore, Func<MemoryStore> memoryStore = null,
+            Func<Window, bool, Task<string>> pickScreen = null)
         {
             this.historyStore = historyStore;
             this.memoryStore = memoryStore ?? MemoryStore.ForCurrentUser;
+            this.pickScreen = pickScreen ?? ScreenSelection.PickAsync;
             Title = "Vega";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -92,25 +107,26 @@ namespace Vega
             Topmost = true;
             FontFamily = new FontFamily("Segoe UI Variable, Segoe UI");
             Content = canvas;
-            canvas.Children.Add(content);
             Closing += KeepWindow;
             PreviewKeyDown += OnPreviewKeyDown;
 
-            var stages = new StackPanel();
-            content.Children.Add(stages);
-            orb.HorizontalAlignment = HorizontalAlignment.Center;
-            orb.IsHitTestVisible = false;
-            orb.RenderTransformOrigin = new Point(.5, .5);
-            var flight = new TransformGroup();
-            flight.Children.Add(scale);
-            flight.Children.Add(rise);
-            orb.RenderTransform = flight;
-            stages.Children.Add(orb);
-            stages.Children.Add(lower);
-            lower.RenderTransform = reveal;
+            dock.Children.Add(orb);
+            // The ring and glow are decorative; only the sphere itself handles input.
+            orbButton = MakeButton("Orbe de Vega", null, DockWidth * .55, DockHeight * .64,
+                40, Brushes.Transparent, Brushes.Transparent, BrushOf("#183CB8DD"));
+            AutomationProperties.SetHelpText(orbButton,
+                "Pulsa para abrir o plegar la consulta. Arrastra o usa las flechas para mover el orbe. Pulsa Esc para ocultarlo.");
+            Canvas.SetLeft(orbButton, DockWidth * .225);
+            Canvas.SetTop(orbButton, DockHeight * .18);
+            dock.Children.Add(orbButton);
+            orbButton.Click += delegate { SetPanelOpen(panel.Visibility != Visibility.Visible, true); };
+            orbButton.PreviewMouseLeftButtonDown += StartDrag;
+            orbButton.PreviewMouseMove += MoveDrag;
+            orbButton.PreviewMouseLeftButtonUp += EndDrag;
+            orbButton.LostMouseCapture += delegate { CancelDrag(); };
 
             var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Height = 23,
-                Margin = new Thickness(0, 0, 0, 12), HorizontalAlignment = HorizontalAlignment.Center };
+                Margin = new Thickness(0, 7, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
             var meter = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 9, 0) };
             var heights = new[] { 5, 11, 7 };
@@ -126,7 +142,6 @@ namespace Vega
             AutomationProperties.SetAutomationId(status, "VegaStatus");
             statusRow.Children.Add(meter);
             statusRow.Children.Add(status);
-            lower.Children.Add(statusRow);
 
             var body = new StackPanel();
             caption.FontFamily = new FontFamily("Consolas");
@@ -167,16 +182,15 @@ namespace Vega
             memoryConfirmation.Children.Add(rejectMemory);
             memoryConfirmation.Children.Add(acceptMemory);
             card.Children.Add(memoryConfirmation);
-            answer = Glass(card, 16, new Thickness(17, 15, 17, 15));
-            answer.Margin = new Thickness(0, 0, 0, 12);
-            answer.Visibility = Visibility.Collapsed;
-            lower.Children.Add(answer);
+            answer = new Border { Child = card, Margin = new Thickness(0, 8, 0, 0),
+                Padding = new Thickness(0, 10, 0, 0), BorderBrush = PanelEdge,
+                BorderThickness = new Thickness(0, 1, 0, 0), Visibility = Visibility.Collapsed };
 
             var bar = new Grid();
             bar.ColumnDefinitions.Add(new ColumnDefinition());
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var field = new Grid { Margin = new Thickness(0, 0, 6, 0) };
+            var field = new Grid();
             prompt.FontSize = 15;
             prompt.Foreground = Ink;
             prompt.CaretBrush = Ink;
@@ -193,16 +207,17 @@ namespace Vega
                 Submit();
             };
             field.Children.Add(prompt);
-            var watermark = Text(Placeholder, 15, BrushOf("#BDCCE6"));
+            var watermark = Text(Placeholder, 15, Muted);
             watermark.Margin = new Thickness(9, 0, 9, 0);
             watermark.TextWrapping = TextWrapping.NoWrap;
             watermark.TextTrimming = TextTrimming.CharacterEllipsis;
             watermark.IsHitTestVisible = false;
             field.Children.Add(watermark);
             prompt.TextChanged += delegate { watermark.Visibility = prompt.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
-            bar.Children.Add(field);
+            bar.Children.Add(new Border { Child = field, Margin = new Thickness(0, 0, 8, 0), CornerRadius = new CornerRadius(11),
+                Background = fieldBackground, BorderBrush = fieldEdge, BorderThickness = new Thickness(1) });
 
-            send = MakeButton(SendLabel, sendIcon, 44, 44, 11, Brushes.Transparent, PanelEdge, Hover);
+            send = MakeButton(SendLabel, sendIcon, 44, 44, 11, FocusColor, fieldEdge, BrushOf("#E0FBFF"));
             send.Click += delegate
             {
                 bool streaming = request != null;
@@ -213,38 +228,76 @@ namespace Vega
             };
             Grid.SetColumn(send, 1);
             bar.Children.Add(send);
-            lower.Children.Add(Glass(bar, 19, new Thickness(7)));
-            var hint = Text("Enter para enviar · Esc para cerrar", 12, Muted);
-            hint.Margin = new Thickness(0, 13, 0, 0);
-            hint.TextAlignment = TextAlignment.Center;
-            lower.Children.Add(hint);
+            lower.Children.Add(bar);
 
-            close = MakeButton("Cerrar (Esc)", DrawIcon("M 7,7 L 17,17 M 17,7 L 7,17", 18, Muted),
-                44, 44, 9, Brushes.Transparent, Brushes.Transparent, Hover);
-            close.HorizontalAlignment = HorizontalAlignment.Right;
-            close.VerticalAlignment = VerticalAlignment.Top;
+            var tools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            cropScreen = MakeContextButton("Recortar pantalla", "M 7,3 V 17 H 21 M 3,7 H 17 V 21", () => SelectContext(false));
+            selectScreenText = MakeContextButton("Seleccionar texto",
+                "M 6,4 H 18 M 12,4 V 20 M 8,20 H 16 M 3,8 V 16 M 21,8 V 16", () => SelectContext(true));
+            tools.Children.Add(cropScreen);
+            tools.Children.Add(selectScreenText);
+            lower.Children.Add(tools);
+
+            var previewRow = new DockPanel();
+            removeScreenContext = MakeButton("Quitar contexto adjunto", DrawIcon("M 6,6 L 18,18 M 18,6 L 6,18", 16, Ink),
+                34, 34, 8, fieldBackground, fieldEdge, Hover);
+            removeScreenContext.Margin = new Thickness(8, 0, 0, 0);
+            removeScreenContext.Click += delegate { ClearScreenContext(); Keyboard.Focus(prompt); };
+            DockPanel.SetDock(removeScreenContext, Dock.Right);
+            previewRow.Children.Add(removeScreenContext);
+            var previewCopy = new StackPanel();
+            previewCopy.Children.Add(Text("Texto de pantalla", 12, FocusColor));
+            contextQuote.LineHeight = 16;
+            contextQuote.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            contextQuote.MaxHeight = 32;
+            contextQuote.TextTrimming = TextTrimming.CharacterEllipsis;
+            previewCopy.Children.Add(contextQuote);
+            previewRow.Children.Add(previewCopy);
+            contextPreview = new Border { Child = previewRow, Padding = new Thickness(8, 5, 6, 5),
+                Margin = new Thickness(0, 5, 0, 0), CornerRadius = new CornerRadius(9), Background = fieldBackground,
+                BorderBrush = fieldEdge, BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed };
+            lower.Children.Add(contextPreview);
+            contextError.Margin = new Thickness(0, 5, 0, 0);
+            contextError.Visibility = Visibility.Collapsed;
+            lower.Children.Add(contextError);
+            lower.Children.Add(statusRow);
+            lower.Children.Add(answer);
+
+            close = MakeButton("Cerrar (Esc)", DrawIcon("M 7,7 L 17,17 M 17,7 L 7,17", 14, Muted),
+                28, 23, 6, Brushes.Transparent, Brushes.Transparent, Hover);
             close.Click += delegate { Dismiss(); };
-            content.Children.Add(close);
+            statusRow.Children.Add(close);
+            var viewport = new ScrollViewer { Content = lower, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+            panel = Glass(viewport, 19, new Thickness(14));
+            AutomationProperties.SetName(panel, "Consulta a Vega");
+            panel.Visibility = Visibility.Collapsed;
+            canvas.Children.Add(panel);
+            canvas.Children.Add(dock);
             SetState("idle", IdleLabel);
         }
 
         public void InvokeFrom(Point tray)
         {
+            if (pickingScreen) return;
             if (!IsVisible)
             {
                 SetState("idle", IdleLabel);
-                Place(SystemParameters.ClientAreaAnimation ? (Point?)tray : null);
+                Place();
                 Show();
             }
             Activate();
-            Keyboard.Focus(prompt);
+            Keyboard.Focus(panel.Visibility == Visibility.Visible ? (IInputElement)prompt : orbButton);
         }
 
         public void Dismiss()
         {
             Stop();
+            CancelDrag();
             if (IsVisible) Hide();
-            ClearArrival();
+            SetPanelOpen(false, false);
+            ClearScreenContext();
+            ClearContextError();
             answer.Visibility = Visibility.Collapsed;
             transcript.Inlines.Clear();
             SetState("idle", IdleLabel);
@@ -270,7 +323,7 @@ namespace Vega
                 if (suggestionPreview.Visibility == Visibility.Visible)
                 {
                     ClearMemoryConfirmation();
-                    Place(null);
+                    Place();
                 }
             }
             lastChatSettings = saved;
@@ -297,6 +350,7 @@ namespace Vega
             foreach (var turn in thread.Turns) conversation.Add(turn.Item1, turn.Item2, id);
             lastChatSettings = settings;
             appendTarget = id;
+            SetPanelOpen(true, false);
             return null;
         }
 
@@ -341,6 +395,7 @@ namespace Vega
             DetachHistory();
             conversation.Clear();
             lastChatSettings = null;
+            ClearScreenContext();
             ClearPrompt();
             query.Text = notice.Text = "";
             notice.Visibility = replay.Visibility = Visibility.Collapsed;
@@ -362,93 +417,233 @@ namespace Vega
 
         private void OnPreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key != Key.Escape) return;
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                Dismiss();
+                return;
+            }
+            if (!orbButton.IsKeyboardFocusWithin && e.OriginalSource != orbButton) return;
+
+            double step = (Keyboard.Modifiers & ModifierKeys.Shift) == 0 ? 12 : 40;
+            Vector offset;
+            switch (e.Key)
+            {
+                case Key.Left: offset = new Vector(-step, 0); break;
+                case Key.Right: offset = new Vector(step, 0); break;
+                case Key.Up: offset = new Vector(0, -step); break;
+                case Key.Down: offset = new Vector(0, step); break;
+                default: return;
+            }
             e.Handled = true;
-            Dismiss();
+            MoveDock(DockOrigin(SystemParameters.WorkArea) + offset);
         }
 
-        private void Place(Point? tray)
+        private void StartDrag(object sender, MouseButtonEventArgs e)
         {
-            ClearArrival();
+            e.Handled = true;
+            Keyboard.Focus(orbButton);
+            if (!orbButton.CaptureMouse()) return;
+            pointerStart = PointerPosition(e);
+            dragOrigin = DockOrigin(SystemParameters.WorkArea);
+        }
+
+        private void MoveDrag(object sender, MouseEventArgs e)
+        {
+            if (!pointerStart.HasValue) return;
+            e.Handled = true;
+            UpdateDrag(PointerPosition(e));
+        }
+
+        private void UpdateDrag(Point position)
+        {
+            Vector delta = position - pointerStart.Value;
+            if (!dragging && delta.Length < DragThreshold) return;
+            dragging = true;
+            orbButton.Cursor = Cursors.SizeAll;
+            MoveDock(dragOrigin + delta);
+        }
+
+        private void EndDrag(object sender, MouseButtonEventArgs e)
+        {
+            if (!pointerStart.HasValue) return;
+            e.Handled = true;
+            UpdateDrag(PointerPosition(e));
+            bool click = !dragging && new Rect(orbButton.RenderSize).Contains(e.GetPosition(orbButton));
+            CancelDrag();
+            if (click) orbButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
+        private void CancelDrag()
+        {
+            pointerStart = null;
+            dragging = false;
+            orbButton.Cursor = Cursors.Hand;
+            if (orbButton.IsMouseCaptured) orbButton.ReleaseMouseCapture();
+        }
+
+        private Point PointerPosition(MouseEventArgs e)
+        {
+            var target = PresentationSource.FromVisual(orbButton).CompositionTarget;
+            return target.TransformFromDevice.Transform(orbButton.PointToScreen(e.GetPosition(orbButton)));
+        }
+
+        private void SetPanelOpen(bool open, bool focus)
+        {
+            panel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            AutomationProperties.SetItemStatus(orbButton, open ? "Consulta abierta" : "Consulta plegada");
+            if (!IsVisible) return;
+            Place();
+            if (focus) Keyboard.Focus(open ? (IInputElement)prompt : orbButton);
+        }
+
+        private Point DockOrigin(Rect work)
+        {
+            var origin = dockPosition ?? new Point(work.Right - DockWidth - Edge, work.Bottom - DockHeight - Edge);
+            return new Point(Clamp(origin.X, work.Left, work.Right - DockWidth),
+                Clamp(origin.Y, work.Top, work.Bottom - DockHeight));
+        }
+
+        private void MoveDock(Point origin)
+        {
+            dockPosition = origin;
+            dockPosition = DockOrigin(SystemParameters.WorkArea);
+            Place();
+        }
+
+        private static double Clamp(double value, double min, double max)
+        {
+            return Math.Max(min, Math.Min(value, max));
+        }
+
+        private void Place()
+        {
             var work = SystemParameters.WorkArea;
-            bool hasAnswer = answer.Visibility == Visibility.Visible;
-            content.Width = Math.Min(552, work.Width - 2 * Gutter);
-            orb.Width = Math.Min(hasAnswer ? 238 : 440, Math.Min(content.Width, work.Height * (hasAnswer ? .42 : .72) * 440 / 382));
-            // Keep the viewport still as text arrives, including when a reader scrolls back.
-            double suggestionSpace = suggestionPreview.Visibility == Visibility.Visible ? suggestionPreview.MaxHeight + 4 : 0;
-            answerBody.Height = Math.Max(60, Math.Min(260, work.Height - orb.Width * 382 / 440 - 300 - suggestionSpace));
-            // Flush descendant changes before reading the size cached by the Canvas child.
-            if (IsVisible) content.UpdateLayout();
-            content.Measure(new Size(content.Width, double.PositiveInfinity));
-            var size = content.DesiredSize;
-            var bounds = new Rect(work.Left + (work.Width - size.Width) / 2 - Gutter,
-                work.Top + (work.Height - size.Height) / 2 - Gutter, size.Width + 2 * Gutter, size.Height + 2 * Gutter);
-            var origin = new Point(bounds.Left + Gutter, bounds.Top + Gutter);
-            var center = new Point(origin.X + size.Width / 2, origin.Y + orb.DesiredSize.Height / 2);
-            if (tray.HasValue) bounds.Union(new Rect(tray.Value.X - 20, tray.Value.Y - 20, 40, 40));
-            // Enlarge the transparent surface just for the flight so the tray origin is not clipped.
+            var origin = DockOrigin(work);
+            var bounds = new Rect(origin, new Size(DockWidth, DockHeight));
+            Rect panelBounds = Rect.Empty;
+            if (panel.Visibility == Visibility.Visible)
+            {
+                const double gap = 20;
+                var ball = new Rect(origin.X + Canvas.GetLeft(orbButton), origin.Y + Canvas.GetTop(orbButton),
+                    orbButton.Width, orbButton.Height);
+                var center = new Point(ball.Left + ball.Width / 2, ball.Top + ball.Height / 2);
+                panel.Width = Math.Max(1, Math.Min(344, work.Width - 2 * Edge));
+                double left = ball.Left - work.Left - Edge - gap, right = work.Right - Edge - gap - ball.Right;
+                double above = ball.Top - work.Top - Edge - gap, below = work.Bottom - Edge - gap - ball.Bottom;
+                bool beside = Math.Max(left, right) >= panel.Width;
+                panel.MaxHeight = Math.Max(1, beside ? work.Height - 2 * Edge : Math.Max(above, below));
+                // Fix the answer viewport for the duration of a stream, including when a reader scrolls back.
+                double suggestionSpace = suggestionPreview.Visibility == Visibility.Visible ? suggestionPreview.MaxHeight + 4 : 0;
+                answerBody.Height = Math.Max(60, Math.Min(260, work.Height - 300 - suggestionSpace));
+                if (IsVisible) panel.UpdateLayout();
+                panel.Measure(new Size(panel.Width, panel.MaxHeight));
+                var size = panel.DesiredSize;
+                double x = beside ? (left >= right ? ball.Left - gap - size.Width : ball.Right + gap) : center.X - size.Width / 2;
+                double y = beside ? center.Y - size.Height / 2 : (above >= below ? ball.Top - gap - size.Height : ball.Bottom + gap);
+                panelBounds = new Rect(Clamp(x, work.Left + Edge, work.Right - Edge - size.Width),
+                    Clamp(y, work.Top + Edge, work.Bottom - Edge - size.Height), size.Width, size.Height);
+                bounds.Union(panelBounds);
+            }
             Width = bounds.Width;
             Height = bounds.Height;
             Left = bounds.Left;
             Top = bounds.Top;
-            Canvas.SetLeft(content, origin.X - bounds.Left);
-            Canvas.SetTop(content, origin.Y - bounds.Top);
-            if (!tray.HasValue) return;
-
-            arriving = true;
-            Vector offset = tray.Value - center;
-            rise.BeginAnimation(TranslateTransform.XProperty, Flight(offset.X, offset.X * .32));
-            rise.BeginAnimation(TranslateTransform.YProperty, Flight(offset.Y, offset.Y * .12));
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, Flight(.065, .55, 1));
-            var finish = Flight(.065, .55, 1);
-            finish.Completed += delegate { if (arriving) Place(null); };
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, finish);
-            orb.BeginAnimation(OpacityProperty, Flight(.6, 1, 1));
-            lower.BeginAnimation(OpacityProperty, Reveal(0, 1));
-            close.BeginAnimation(OpacityProperty, Reveal(0, 1));
-            reveal.BeginAnimation(TranslateTransform.YProperty, Reveal(10, 0));
+            Canvas.SetLeft(dock, origin.X - bounds.Left);
+            Canvas.SetTop(dock, origin.Y - bounds.Top);
+            if (!panelBounds.IsEmpty)
+            {
+                Canvas.SetLeft(panel, panelBounds.Left - bounds.Left);
+                Canvas.SetTop(panel, panelBounds.Top - bounds.Top);
+            }
         }
 
-        private void ClearArrival()
+        private Button MakeContextButton(string name, string icon, Action click)
         {
-            if (!arriving) return;
-            arriving = false;
-            rise.BeginAnimation(TranslateTransform.XProperty, null);
-            rise.BeginAnimation(TranslateTransform.YProperty, null);
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            orb.BeginAnimation(OpacityProperty, null);
-            lower.BeginAnimation(OpacityProperty, null);
-            close.BeginAnimation(OpacityProperty, null);
-            reveal.BeginAnimation(TranslateTransform.YProperty, null);
+            var label = new StackPanel { Orientation = Orientation.Horizontal };
+            label.Children.Add(DrawIcon(icon, 16, Ink));
+            var text = Text(name, 12, Ink);
+            text.Margin = new Thickness(6, 0, 0, 0);
+            label.Children.Add(text);
+            var button = MakeButton(name, label, 0, 34, 8, fieldBackground, fieldEdge, Hover);
+            button.Margin = new Thickness(0, 0, 5, 3);
+            button.Click += delegate { click(); };
+            return button;
         }
 
-        private static DoubleAnimationUsingKeyFrames Flight(double start, double midway, double end = 0)
+        private async void SelectContext(bool selectText)
         {
-            var animation = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(480) };
-            animation.KeyFrames.Add(new LinearDoubleKeyFrame(start, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-            animation.KeyFrames.Add(new SplineDoubleKeyFrame(midway, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(264)), new KeySpline(.26, .06, .65, .55)));
-            animation.KeyFrames.Add(new SplineDoubleKeyFrame(end, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(480)), new KeySpline(.25, .55, .3, 1)));
-            return animation;
+            if (pickingScreen || request != null || speech != null) return;
+            pickingScreen = keepScreenSelection = true;
+            ClearContextError();
+            UpdateContextControls();
+            try
+            {
+                string reviewed = await pickScreen(this, selectText);
+                if (keepScreenSelection && reviewed != null) SetScreenContext(reviewed);
+            }
+            catch (InvalidOperationException error)
+            {
+                if (keepScreenSelection)
+                {
+                    contextError.Text = error.Message;
+                    contextError.Visibility = Visibility.Visible;
+                    SetPanelOpen(true, false);
+                }
+            }
+            finally
+            {
+                // PickAsync restores its owner before returning. Do not revive a dismissed overlay.
+                if (!keepScreenSelection && IsVisible) Hide();
+                pickingScreen = keepScreenSelection = false;
+                UpdateContextControls();
+                if (IsVisible && panel.Visibility == Visibility.Visible)
+                {
+                    Place();
+                    Keyboard.Focus(prompt);
+                }
+            }
         }
 
-        private static DoubleAnimationUsingKeyFrames Reveal(double start, double end)
+        private void SetScreenContext(string text)
         {
-            var animation = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(420) };
-            animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(start, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-            animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(start, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(200))));
-            animation.KeyFrames.Add(new EasingDoubleKeyFrame(end, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(420)), new QuadraticEase()));
-            return animation;
+            screenContext = text;
+            contextQuote.Text = screenContext ?? "";
+            contextPreview.Visibility = screenContext == null ? Visibility.Collapsed : Visibility.Visible;
+            if (IsVisible && panel.Visibility == Visibility.Visible) Place();
+        }
+
+        private void ClearScreenContext()
+        {
+            keepScreenSelection = false;
+            SetScreenContext(null);
+        }
+
+        private void ClearContextError()
+        {
+            contextError.Text = "";
+            contextError.Visibility = Visibility.Collapsed;
+        }
+
+        private void UpdateContextControls()
+        {
+            send.IsEnabled = !pickingScreen;
+            cropScreen.IsEnabled = selectScreenText.IsEnabled = removeScreenContext.IsEnabled =
+                !pickingScreen && request == null && speech == null;
         }
 
         private void Submit()
         {
+            if (pickingScreen) return;
             string text = prompt.Text;
             if (string.IsNullOrWhiteSpace(text)) { Keyboard.Focus(prompt); return; }
             var settings = ReadSettings();
             string memory;
             if (MemoryCommand.TryRead(text, lastAssistantName, out memory))
+            {
+                if (screenContext != null) ClearScreenContext();
                 ConfirmMemory(memory);
+            }
             else
                 Search(text.Trim(), settings);
         }
@@ -495,7 +690,7 @@ namespace Vega
                 }
             }
             if (!suggested) SetState("ready", state);
-            Place(null);
+            Place();
             ShowNotice(outcome);
             Keyboard.Focus(prompt);
         }
@@ -540,11 +735,12 @@ namespace Vega
             notice.Visibility = replay.Visibility = Visibility.Collapsed;
             answer.Visibility = Visibility.Visible;
             answerBody.ScrollToTop();
-            Place(null);
+            SetPanelOpen(true, false);
         }
 
         private async void Search(string text, ChatSettings settings)
         {
+            string reviewedText = screenContext;
             Stop();
             if (settings == null)
             {
@@ -584,8 +780,10 @@ namespace Vega
             using (var pending = new CancellationTokenSource())
             {
                 request = pending;
-                savePendingTurn = settings.SaveHistory;
-                suggestPendingTurn = settings.SuggestMemories;
+                // A reply may quote the capture. Keep both sides of this turn out of memory.
+                if (reviewedText != null) ClearScreenContext();
+                savePendingTurn = reviewedText == null && settings.SaveHistory;
+                suggestPendingTurn = reviewedText == null && settings.SuggestMemories;
                 SetState("thinking", "Generando respuesta…");
                 string failure = null;
                 try
@@ -619,7 +817,7 @@ namespace Vega
                             bool follow = answerBody.VerticalOffset >= answerBody.ScrollableHeight;
                             transcript.Inlines.Add(new Run(delta));
                             if (follow) answerBody.ScrollToEnd();
-                        })), pending.Token, conversation.Snapshot(), personalMemories);
+                        })), pending.Token, conversation.Snapshot(), personalMemories, reviewedText);
                 }
                 catch (OperationCanceledException)
                 {
@@ -640,15 +838,16 @@ namespace Vega
                     bool propose = couldSuggest && MemoryCommand.IsSuggestion(text);
                     var current = shouldSave || propose ? ReadSettings() : null;
                     Guid? threadId = shouldSave ? SaveTurn(settings, current, text, reply) : null;
-                    conversation.Add(text, reply, threadId);
+                    if (reviewedText == null) conversation.Add(text, reply, threadId);
                     replay.Visibility = Visibility.Visible;
                     if (propose && CanSuggest(settings, current))
                     {
                         suggestedMemory.Text = text;
                         suggestionPreview.Visibility = memoryConfirmation.Visibility = Visibility.Visible;
                         suggestionPreview.ScrollToTop();
+                        SetPanelOpen(true, false);
                     }
-                    Place(null);
+                    else Place();
                     Speak();
                 });
             }
@@ -740,6 +939,7 @@ namespace Vega
 
         private void ShowIssue(string message)
         {
+            SetPanelOpen(true, false);
             ShowNotice(message);
             SetState("ready", "No se pudo responder");
         }
@@ -760,6 +960,7 @@ namespace Vega
             send.ToolTip = busy ? StopLabel : SendLabel;
             AutomationProperties.SetName(send, busy ? StopLabel : SendLabel);
             replay.IsEnabled = name != "speaking";
+            UpdateContextControls();
             bool pulse = SystemParameters.ClientAreaAnimation && name == "speaking";
             for (int i = 0; i < signal.Length; i++)
             {
@@ -861,7 +1062,7 @@ namespace Vega
         private static Border Glass(UIElement child, double radius, Thickness padding)
         {
             return new Border { Child = child, CornerRadius = new CornerRadius(radius), Padding = padding,
-                Background = Gradient("#EE162139", "#ED0D1327", "#EE19172E"), BorderBrush = PanelEdge, BorderThickness = new Thickness(1),
+                Background = Gradient("#F2253449", "#F7111827", "#F7111827"), BorderBrush = PanelEdge, BorderThickness = new Thickness(1),
                 Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 10, Direction = 270, Color = ColorOf("#030510"), Opacity = .46 } };
         }
 
