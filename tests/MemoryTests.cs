@@ -50,6 +50,8 @@ internal static class MemoryTests
         ComparisonIs(MemoryMatch.PossibleContradiction, " ME GUSTAN LOS TÉS. ", "No\tme gustan los tés");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Yo prefiero el té", "Yo no prefiero el té");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como aprendiz", "No trabajo como aprendiz");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo trabajo como traductor", "No tengo trabajo como traductor");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo experiencia como docente", "No tengo experiencia como docente");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Mi gato se llama Nube", "Mi gato no se llama Nube");
     }
 
@@ -62,6 +64,8 @@ internal static class MemoryTests
         ComparisonIs(MemoryMatch.None, "Yo quiero el té", "Quiero el té");
         ComparisonIs(MemoryMatch.None, "Tengo alergia al polen", "No tengo alergia al polvo");
         ComparisonIs(MemoryMatch.None, "Tengo alergia al polen y al polvo", "No tengo alergia al polen y al polvo");
+        ComparisonIs(MemoryMatch.None, "Tengo trabajo como tú", "No tengo trabajo como tú");
+        ComparisonIs(MemoryMatch.None, "Me gusta el café como lo preparas", "No me gusta el café como lo preparas");
         ComparisonIs(MemoryMatch.None, "Mi gato se llama Nube", "Mi gato se llama Bruma");
         ComparisonIs(MemoryMatch.None, "Me gusta el café", "No disfruto el café");
         ComparisonIs(MemoryMatch.None, "Me gusta el café?", "No me gusta el café?");
