@@ -62,6 +62,7 @@ internal static class MemoryTests
     {
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo un trabajo como traductor", "No tengo un trabajo como traductor");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo un empleo como traductora", "No tengo un empleo como traductora");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo un empleo como médico", "No tengo un empleo como médico");
     }
 
     private static void ComparisonUnrelated()

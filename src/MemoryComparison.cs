@@ -8,7 +8,8 @@ namespace Vega
 
     internal static class MemoryComparison
     {
-        private const string RoleNoun = @"(?:docente|[\p{L}\p{M}]{3,}(?:[dt]or(?:a)?|ólog[oa]))";
+        // A single role after “como” is a candidate, not a grammatical certainty.
+        private const string RoleNoun = @"(?!(?:yo|tú|él|ella|usted|nosotr[oa]s|vosotr[oa]s|ell[oa]s|ustedes|antes|siempre|ahora|ayer|hoy)\z)[\p{L}\p{M}]+";
         private const string FirstPersonPredicate = "(?:" + MemoryCommand.PreferenceOrWork
             + @"|tengo(?: (?:(?:un )?(?:trabajo|empleo)|experiencia) como(?= " + RoleNoun + @"\z))?)";
         private const string SingleClauseTail = @"(?!.* (?:como|donde|mientras|sino|pues|quien(?:es)?|cuy[oa]s?)\b)"
