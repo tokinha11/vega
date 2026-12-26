@@ -24,9 +24,17 @@ internal static class MemoryTests
             + Run("management displays healthy and damaged entries; invalid edit stays open", () => Management(root))
             + Run("comparison finds duplicates after formatting normalization", ComparisonDuplicates)
             + Run("comparison finds direct negations in either order", ComparisonNegations)
+            + Run("comparison matches canonically equivalent accents", () =>
+                ComparisonIs(MemoryMatch.Duplicate, "Prefiero cafés", "Prefiero cafe\u0301s"))
+            + Run("comparison matches optional first-person pronouns", () =>
+                ComparisonIs(MemoryMatch.Duplicate, "Yo prefiero el té", "Prefiero el té"))
+            + Run("comparison matches direct negation of tengo", () =>
+                ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo alergia al polen", "No tengo alergia al polen"))
+            + Run("comparison matches direct negation with optional first-person pronouns", () =>
+                ComparisonIs(MemoryMatch.PossibleContradiction, "Prefiero el té", "Yo no prefiero el té"))
             + Run("comparison does not infer conflicts or discard meaningful text", ComparisonUnrelated)
             + Run("memory suggestions still require a single supported statement", SuggestionUnchanged);
-        Console.WriteLine("{0} passed, {1} failed", 13 - failed, failed);
+        Console.WriteLine("{0} passed, {1} failed", 17 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -51,6 +59,9 @@ internal static class MemoryTests
         ComparisonIs(MemoryMatch.None, "Me gusta el café", "No me gusta el cafe");
         ComparisonIs(MemoryMatch.None, "Prefiero el té", "Prefiero el café");
         ComparisonIs(MemoryMatch.None, "Prefiero el té", "No prefiero el café");
+        ComparisonIs(MemoryMatch.None, "Yo quiero el té", "Quiero el té");
+        ComparisonIs(MemoryMatch.None, "Tengo alergia al polen", "No tengo alergia al polvo");
+        ComparisonIs(MemoryMatch.None, "Tengo alergia al polen y al polvo", "No tengo alergia al polen y al polvo");
         ComparisonIs(MemoryMatch.None, "Mi gato se llama Nube", "Mi gato se llama Bruma");
         ComparisonIs(MemoryMatch.None, "Me gusta el café", "No disfruto el café");
         ComparisonIs(MemoryMatch.None, "Me gusta el café?", "No me gusta el café?");

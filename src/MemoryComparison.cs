@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Vega
@@ -7,13 +8,19 @@ namespace Vega
 
     internal static class MemoryComparison
     {
+        private const string FirstPersonPredicate = "(?:" + MemoryCommand.PreferenceOrWork + "|tengo)";
+        private const string SingleClauseTail = @"(?!.* (?:como|donde|mientras|sino|pues|quien(?:es)?|cuy[oa]s?)\b)"
+            + MemoryCommand.StatementTail + @"\z";
+
         private static readonly Regex Whitespace = new Regex(@"\s+");
+        private static readonly Regex OptionalYo = new Regex(
+            @"\Ayo (?:no )?" + FirstPersonPredicate + SingleClauseTail,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private static readonly Regex DirectNegation = new Regex(
-            @"\A(?:(?:yo )?(?<negation>no )" + MemoryCommand.PreferenceOrWork
+            @"\A(?:(?<negation>no )" + FirstPersonPredicate
             + "|" + MemoryCommand.PetSubject + @" (?<negation>no )se llama"
             + @"|(?<negation>no )me gustan?)"
-            + @"(?!.* (?:como|donde|mientras|sino|pues|quien(?:es)?|cuy[oa]s?)\b)"
-            + MemoryCommand.StatementTail + @"\z",
+            + SingleClauseTail,
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         internal static MemoryMatch Compare(string left, string right)
@@ -28,12 +35,12 @@ namespace Vega
 
         private static string Normalize(string text)
         {
-            string normalized = Whitespace.Replace((text ?? "").Trim(), " ");
+            string normalized = Whitespace.Replace((text ?? "").Normalize(NormalizationForm.FormC).Trim(), " ");
             // Remove a sentence terminator without swallowing an ellipsis.
             if (normalized.EndsWith(".", StringComparison.Ordinal) &&
                 !normalized.EndsWith("..", StringComparison.Ordinal))
                 normalized = normalized.Substring(0, normalized.Length - 1).TrimEnd();
-            return normalized;
+            return OptionalYo.IsMatch(normalized) ? normalized.Substring(3) : normalized;
         }
 
         private static bool Negates(string negative, string affirmative)
