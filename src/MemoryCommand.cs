@@ -5,10 +5,15 @@ namespace Vega
 {
     internal static class MemoryCommand
     {
+        internal const string PreferenceOrWork = @"(?:prefiero|trabajo +como)";
+        internal const string PetSubject = @"mi +(?:perr[oa]|gat[oa]|mascota)";
+        internal const string StatementTail =
+            @"(?: +(?!(?:y|e|o|u|ni|pero|aunque|si|porque|cuando|que|no|también)\b)[\p{L}\p{M}\p{Nd}]+)+";
+
         // Accept one direct statement, not quotations, questions, or compound requests.
         private static readonly Regex Suggestion = new Regex(
-            @"\A(?:(?:yo +)?(?:prefiero|trabajo +como)|mi +(?:perr[oa]|gat[oa]|mascota) +se +llama)"
-            + @"(?: +(?!(?:y|e|o|u|ni|pero|aunque|si|porque|cuando|que|no|también)\b)[\p{L}\p{M}\p{Nd}]+)+\.?\z",
+            @"\A(?:(?:yo +)?" + PreferenceOrWork + "|" + PetSubject + @" +se +llama)"
+            + StatementTail + @"\.?\z",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         internal static bool IsSuggestion(string text)

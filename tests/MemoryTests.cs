@@ -21,9 +21,59 @@ internal static class MemoryTests
             + Run("unreadable rows remain visible, cannot be edited and can be deleted", () => Unreadable(root))
             + Run("malformed IDs do not hide healthy memories", () => MalformedId(root))
             + Run("an inaccessible store reports failure without replacing data", () => Inaccessible(root))
-            + Run("management displays healthy and damaged entries; invalid edit stays open", () => Management(root));
-        Console.WriteLine("{0} passed, {1} failed", 9 - failed, failed);
+            + Run("management displays healthy and damaged entries; invalid edit stays open", () => Management(root))
+            + Run("comparison finds duplicates after formatting normalization", ComparisonDuplicates)
+            + Run("comparison finds direct negations in either order", ComparisonNegations)
+            + Run("comparison does not infer conflicts or discard meaningful text", ComparisonUnrelated)
+            + Run("memory suggestions still require a single supported statement", SuggestionUnchanged);
+        Console.WriteLine("{0} passed, {1} failed", 13 - failed, failed);
         return failed == 0 ? 0 : 1;
+    }
+
+    private static void ComparisonDuplicates()
+    {
+        ComparisonIs(MemoryMatch.Duplicate, " \tME GUSTA\r\nEL CAFÉ. ", "Me gusta el café");
+        ComparisonIs(MemoryMatch.Duplicate, "No me gusta el café.", "no me gusta el CAFÉ");
+    }
+
+    private static void ComparisonNegations()
+    {
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Me gusta el café", "No me gusta el café");
+        ComparisonIs(MemoryMatch.PossibleContradiction, " ME GUSTAN LOS TÉS. ", "No\tme gustan los tés");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Yo prefiero el té", "Yo no prefiero el té");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como aprendiz", "No trabajo como aprendiz");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Mi gato se llama Nube", "Mi gato no se llama Nube");
+    }
+
+    private static void ComparisonUnrelated()
+    {
+        ComparisonIs(MemoryMatch.None, "Me gusta el café", "Me gusta el cafe");
+        ComparisonIs(MemoryMatch.None, "Me gusta el café", "No me gusta el cafe");
+        ComparisonIs(MemoryMatch.None, "Prefiero el té", "Prefiero el café");
+        ComparisonIs(MemoryMatch.None, "Prefiero el té", "No prefiero el café");
+        ComparisonIs(MemoryMatch.None, "Mi gato se llama Nube", "Mi gato se llama Bruma");
+        ComparisonIs(MemoryMatch.None, "Me gusta el café", "No disfruto el café");
+        ComparisonIs(MemoryMatch.None, "Me gusta el café?", "No me gusta el café?");
+        ComparisonIs(MemoryMatch.None, "Me gusta el café y el té", "No me gusta el café y el té");
+        ComparisonIs(MemoryMatch.None, "Me gusta el café mientras leo", "No me gusta el café mientras leo");
+        ComparisonIs(MemoryMatch.None, "Me gusta el café. Prefiero el té", "No me gusta el café. Prefiero el té");
+        ComparisonIs(MemoryMatch.None, "Me gusta el café...", "Me gusta el café");
+        ComparisonIs(MemoryMatch.None, null, " ");
+    }
+
+    private static void SuggestionUnchanged()
+    {
+        Equal(true, MemoryCommand.IsSuggestion("Yo prefiero el té."));
+        Equal(true, MemoryCommand.IsSuggestion("Trabajo como aprendiz"));
+        Equal(true, MemoryCommand.IsSuggestion("Mi gato se llama Nube"));
+        Equal(false, MemoryCommand.IsSuggestion("Me gusta el café"));
+        Equal(false, MemoryCommand.IsSuggestion("Prefiero el té y el café"));
+    }
+
+    private static void ComparisonIs(MemoryMatch expected, string left, string right)
+    {
+        Equal(expected, MemoryComparison.Compare(left, right));
+        Equal(expected, MemoryComparison.Compare(right, left));
     }
 
     private static void MalformedId(string root)
