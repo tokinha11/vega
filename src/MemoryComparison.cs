@@ -8,8 +8,9 @@ namespace Vega
 
     internal static class MemoryComparison
     {
-        // A single role after “como” is a candidate, not a grammatical certainty.
-        private const string RoleNoun = @"(?!(?:yo|tú|él|ella|usted|nosotr[oa]s|vosotr[oa]s|ell[oa]s|ustedes|antes|siempre|ahora|ayer|hoy)\z)[\p{L}\p{M}]+";
+        // Allow a role with a qualifying phrase, but not a comparison or a finite clause.
+        private const string RoleNoun = @"(?!(?:yo|tú|él|ella|usted|nosotr[oa]s|vosotr[oa]s|ell[oa]s|ustedes|antes|siempre|ahora|ayer|hoy)\b)"
+            + @"[\p{L}\p{M}]+(?: (?:de|del|en) [\p{L}\p{M}]+(?: [\p{L}\p{M}]+)*)?";
         private const string FirstPersonPredicate = "(?:" + MemoryCommand.PreferenceOrWork
             + @"|tengo(?: (?:(?:un )?(?:trabajo|empleo)|experiencia) como(?= " + RoleNoun + @"\z))?)";
         private const string SingleClauseTail = @"(?!.* (?:como|donde|mientras|sino|pues|quien(?:es)?|cuy[oa]s?)\b)"
