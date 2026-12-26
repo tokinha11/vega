@@ -83,6 +83,7 @@ internal static class MemoryTests
         ComparisonIs(MemoryMatch.None, "Tengo alergia al polen", "No tengo alergia al polvo");
         ComparisonIs(MemoryMatch.None, "Tengo alergia al polen y al polvo", "No tengo alergia al polen y al polvo");
         ComparisonIs(MemoryMatch.None, "Tengo trabajo como tú", "No tengo trabajo como tú");
+        ComparisonIs(MemoryMatch.None, "Trabajo como cualquiera", "No trabajo como cualquiera");
         ComparisonIs(MemoryMatch.None, "Me gusta el café como lo preparas", "No me gusta el café como lo preparas");
         ComparisonIs(MemoryMatch.None, "Mi gato se llama Nube", "Mi gato se llama Bruma");
         ComparisonIs(MemoryMatch.None, "Me gusta el café", "No disfruto el café");

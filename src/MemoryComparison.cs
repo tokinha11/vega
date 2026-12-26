@@ -8,8 +8,9 @@ namespace Vega
 
     internal static class MemoryComparison
     {
-        // Intentionally bounded: known role nouns or profession endings, with at most one specialty word.
-        private const string RoleComplement = @"(?= (?:aprendiz|docente|médic[oa]|[\p{L}\p{M}]{2,}(?:[dt]or(?:a)?|ólog[oa]|er[oa]|ista))"
+        // Closed vocabulary: never guess that a comparison is a job from its suffix.
+        private const string RoleComplement = @"(?= (?:aprendiz|docente|médic[oa]|ingenier[oa]|traductora?|actor|actriz|autora?"
+            + @"|profesora?|programadora?|desarrolladora?|diseñadora?|enfermer[oa]|psicólog[oa]|periodista|abogad[oa])"
             + @"(?: (?:(?:de|del|en) )?[\p{L}\p{M}]+)?\z)";
         private const string FirstPersonPredicate = "(?:prefiero|trabajo como" + RoleComplement
             + @"|tengo(?: (?:(?:un )?(?:trabajo|empleo)|experiencia) como" + RoleComplement + ")?)";
