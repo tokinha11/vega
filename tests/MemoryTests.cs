@@ -32,9 +32,12 @@ internal static class MemoryTests
                 ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo alergia al polen", "No tengo alergia al polen"))
             + Run("comparison matches direct negation with optional first-person pronouns", () =>
                 ComparisonIs(MemoryMatch.PossibleContradiction, "Prefiero el té", "Yo no prefiero el té"))
+            + Run("comparison finds direct negation of an employment role with an article", ComparisonRoleWithArticle)
+            + Run("comparison rejects manner clauses after an employment noun", () =>
+                ComparisonIs(MemoryMatch.None, "Tengo trabajo como exige la ley", "No tengo trabajo como exige la ley"))
             + Run("comparison does not infer conflicts or discard meaningful text", ComparisonUnrelated)
             + Run("memory suggestions still require a single supported statement", SuggestionUnchanged);
-        Console.WriteLine("{0} passed, {1} failed", 17 - failed, failed);
+        Console.WriteLine("{0} passed, {1} failed", 19 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -53,6 +56,12 @@ internal static class MemoryTests
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo trabajo como traductor", "No tengo trabajo como traductor");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo experiencia como docente", "No tengo experiencia como docente");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Mi gato se llama Nube", "Mi gato no se llama Nube");
+    }
+
+    private static void ComparisonRoleWithArticle()
+    {
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo un trabajo como traductor", "No tengo un trabajo como traductor");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo un empleo como traductora", "No tengo un empleo como traductora");
     }
 
     private static void ComparisonUnrelated()

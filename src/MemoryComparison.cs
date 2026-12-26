@@ -8,8 +8,9 @@ namespace Vega
 
     internal static class MemoryComparison
     {
+        private const string RoleNoun = @"(?:docente|[\p{L}\p{M}]{3,}(?:[dt]or(?:a)?|ólog[oa]))";
         private const string FirstPersonPredicate = "(?:" + MemoryCommand.PreferenceOrWork
-            + @"|tengo(?: (?:trabajo|experiencia|empleo) como(?! (?:yo|tú|él|ella|usted|nosotros|vosotros|ellos|ellas|ustedes|lo|la|me|te|se)\b))?)";
+            + @"|tengo(?: (?:(?:un )?(?:trabajo|empleo)|experiencia) como(?= " + RoleNoun + @"\z))?)";
         private const string SingleClauseTail = @"(?!.* (?:como|donde|mientras|sino|pues|quien(?:es)?|cuy[oa]s?)\b)"
             + MemoryCommand.StatementTail + @"\z";
 
