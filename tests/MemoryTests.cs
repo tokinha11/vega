@@ -35,9 +35,13 @@ internal static class MemoryTests
             + Run("comparison finds direct negation of an employment role with an article", ComparisonRoleWithArticle)
             + Run("comparison rejects manner clauses after an employment noun", () =>
                 ComparisonIs(MemoryMatch.None, "Tengo trabajo como exige la ley", "No tengo trabajo como exige la ley"))
+            + Run("comparison rejects a finite clause after tengo un empleo como", () =>
+                ComparisonIs(MemoryMatch.None, "Tengo un empleo como tenía en Madrid", "No tengo un empleo como tenía en Madrid"))
+            + Run("comparison rejects a personal comparison after trabajo como", () =>
+                ComparisonIs(MemoryMatch.None, "Trabajo como tú", "No trabajo como tú"))
             + Run("comparison does not infer conflicts or discard meaningful text", ComparisonUnrelated)
             + Run("memory suggestions still require a single supported statement", SuggestionUnchanged);
-        Console.WriteLine("{0} passed, {1} failed", 19 - failed, failed);
+        Console.WriteLine("{0} passed, {1} failed", 21 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -53,6 +57,7 @@ internal static class MemoryTests
         ComparisonIs(MemoryMatch.PossibleContradiction, " ME GUSTAN LOS TÉS. ", "No\tme gustan los tés");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Yo prefiero el té", "Yo no prefiero el té");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como aprendiz", "No trabajo como aprendiz");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como médico de urgencias", "No trabajo como médico de urgencias");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo trabajo como traductor", "No tengo trabajo como traductor");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo experiencia como docente", "No tengo experiencia como docente");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Mi gato se llama Nube", "Mi gato no se llama Nube");

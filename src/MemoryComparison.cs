@@ -8,11 +8,11 @@ namespace Vega
 
     internal static class MemoryComparison
     {
-        // Allow a role with a qualifying phrase, but not a comparison or a finite clause.
-        private const string RoleNoun = @"(?!(?:yo|tú|él|ella|usted|nosotr[oa]s|vosotr[oa]s|ell[oa]s|ustedes|antes|siempre|ahora|ayer|hoy)\b)"
-            + @"[\p{L}\p{M}]+(?: (?:de|del|en) [\p{L}\p{M}]+(?: [\p{L}\p{M}]+)*)?";
-        private const string FirstPersonPredicate = "(?:" + MemoryCommand.PreferenceOrWork
-            + @"|tengo(?: (?:(?:un )?(?:trabajo|empleo)|experiencia) como(?= " + RoleNoun + @"\z))?)";
+        // Intentionally bounded: known role nouns or profession endings, with at most one specialty word.
+        private const string RoleComplement = @"(?= (?:aprendiz|docente|médic[oa]|[\p{L}\p{M}]{3,}(?:[dt]or(?:a)?|ólog[oa]))"
+            + @"(?: (?:de|del|en) [\p{L}\p{M}]+)?\z)";
+        private const string FirstPersonPredicate = "(?:prefiero|trabajo como" + RoleComplement
+            + @"|tengo(?: (?:(?:un )?(?:trabajo|empleo)|experiencia) como" + RoleComplement + ")?)";
         private const string SingleClauseTail = @"(?!.* (?:como|donde|mientras|sino|pues|quien(?:es)?|cuy[oa]s?)\b)"
             + MemoryCommand.StatementTail + @"\z";
 
