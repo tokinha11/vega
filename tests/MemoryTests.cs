@@ -41,6 +41,10 @@ internal static class MemoryTests
                 ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como médico de atención primaria", "No trabajo como médico de atención primaria"))
             + Run("comparison finds direct negation of desarrollador de software", () =>
                 ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como desarrollador de software", "No trabajo como desarrollador de software"))
+            + Run("comparison finds direct negation with a modifier before the specialty", () =>
+                ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como desarrollador sénior de software", "No trabajo como desarrollador sénior de software"))
+            + Run("comparison preserves direct negation with a modifier after the specialty", () =>
+                ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como desarrollador de software sénior", "No trabajo como desarrollador de software sénior"))
             + Run("comparison rejects a manner clause after trabajo como", () =>
                 ComparisonIs(MemoryMatch.None, "Trabajo como mejor puedo", "No trabajo como mejor puedo"))
             + Run("comparison rejects manner clauses after an employment noun", () =>
@@ -55,7 +59,7 @@ internal static class MemoryTests
             + Run("confirmed resolution rejects stale reviews and invalid selections without writing", () => RejectedConfirmations(root))
             + Run("confirmed insert respects validation and capacity; replace works at capacity", () => ConfirmedLimits(root))
             + Run("confirmed merge rolls back an update and earlier delete if a later delete fails", () => FailedMerge(root));
-        Console.WriteLine("{0} passed, {1} failed", 30 - failed, failed);
+        Console.WriteLine("{0} passed, {1} failed", 32 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
