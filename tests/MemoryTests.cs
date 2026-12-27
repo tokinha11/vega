@@ -59,7 +59,9 @@ internal static class MemoryTests
             + Run("confirmed resolution rejects stale reviews and invalid selections without writing", () => RejectedConfirmations(root))
             + Run("confirmed insert respects validation and capacity; replace works at capacity", () => ConfirmedLimits(root))
             + Run("confirmed merge rolls back an update and earlier delete if a later delete fails", () => FailedMerge(root));
-        Console.WriteLine("{0} passed, {1} failed", 32 - failed, failed);
+        failed += Run("edit excludes itself, rechecks a changed draft and rejects stale edits", () => ResolutionEdit(root))
+            + Run("manual review exposes all groups and previews a selective merge", () => ResolutionReview(root));
+        Console.WriteLine("{0} passed, {1} failed", 34 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -328,6 +330,96 @@ internal static class MemoryTests
             Equal(true, editor.IsReadOnly);
             Equal("Cambio local", store.List().Single(x => x.Id == healthy).Text);
             Equal(2, list.Items.Count);
+        }
+        finally { window.Close(); }
+    }
+
+    private static void ResolutionEdit(string root)
+    {
+        var store = new MemoryStore(Path.Combine(root, "review-edit.sqlite3"));
+        Guid edited = store.Add("Texto inicial");
+        store.Add("No me gusta el café");
+        store.Add("Prefiero el té");
+        var window = new MemoriesWindow(store);
+        var list = Controls(window).OfType<ListBox>().Single();
+        var editor = Controls(window).OfType<TextBox>().Single();
+        window.Show();
+        try
+        {
+            list.SelectedIndex = 0;
+            ResolutionTest.Click(window, "_Editar");
+            long revision = MemoryStore.Revision;
+            ResolutionTest.Click(window, "_Guardar");
+            Equal(revision, MemoryStore.Revision);
+            Equal(true, editor.IsReadOnly);
+
+            ResolutionTest.Click(window, "_Editar");
+            editor.Text = "Me gusta el café";
+            var before = store.List();
+            ResolutionTest.During(() => ResolutionTest.Click(window, "_Guardar"), dialog =>
+            {
+                Equal(1, Controls(dialog).OfType<CheckBox>().Count());
+                Controls(dialog).OfType<CheckBox>().Single().IsChecked = true;
+                Controls(dialog).OfType<TextBox>().Single().Text = "Prefiero el té.";
+                ResolutionTest.Click(dialog, "_Ver resultado");
+                Equal(2, Controls(dialog).OfType<CheckBox>().Count());
+                ResolutionTest.Click(dialog, "_Ver resultado");
+                ResolutionTest.HasText(dialog, "Se conservará sin cambios (Duplicado):\nPrefiero el té");
+                EqualMemories(store, before);
+                Equal(revision, MemoryStore.Revision);
+                store.Edit(edited, "Cambio concurrente");
+                ResolutionTest.Click(dialog, "_Confirmar");
+            });
+            EqualMemories(store, new PersonalMemory(edited, "Cambio concurrente"), before[1], before[2]);
+            Equal(revision + 1, MemoryStore.Revision);
+            ResolutionTest.HasText(window, "Los recuerdos han cambiado. Vuelve a revisar la lista antes de confirmar.");
+
+            ResolutionTest.Click(window, "_Editar");
+            editor.Text = "Otra edición";
+            store.Edit(edited, "Cambio antes de revisar");
+            ResolutionTest.Click(window, "_Guardar");
+            EqualMemories(store, new PersonalMemory(edited, "Cambio antes de revisar"), before[1], before[2]);
+            Equal(revision + 2, MemoryStore.Revision);
+            ResolutionTest.HasText(window, "Los recuerdos han cambiado. Vuelve a revisar la lista antes de confirmar.");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void ResolutionReview(string root)
+    {
+        var store = new MemoryStore(Path.Combine(root, "review-manual.sqlite3"));
+        Guid survivor = store.Add("Me gusta el café");
+        store.Add("Me gusta el café.");
+        store.Add("No me gusta el café");
+        store.Add("Prefiero el té");
+        store.Add("Prefiero el té.");
+        var window = new MemoriesWindow(store);
+        window.Show();
+        try
+        {
+            var before = store.List();
+            long revision = MemoryStore.Revision;
+            ResolutionTest.During(() => ResolutionTest.Click(window, "_Revisar…"), dialog =>
+            {
+                var anchors = Controls(dialog).OfType<ComboBox>().Single();
+                Equal(5, anchors.Items.Count);
+                anchors.SelectedIndex = 3;
+                dialog.UpdateLayout();
+                ResolutionTest.HasText(dialog, "Duplicado: Prefiero el té.");
+                Equal(1, Controls(dialog).OfType<CheckBox>().Count());
+                anchors.SelectedIndex = 0;
+                foreach (var check in Controls(dialog).OfType<CheckBox>()) check.IsChecked = true;
+                Controls(dialog).OfType<TextBox>().Single().Text = "Prefiero descafeinado";
+                ResolutionTest.Click(dialog, "_Ver resultado");
+                ResolutionTest.HasText(dialog, "Resultado:\nPrefiero descafeinado");
+                ResolutionTest.HasText(dialog, "Se eliminará:\nMe gusta el café.");
+                ResolutionTest.HasText(dialog, "Se eliminará:\nNo me gusta el café");
+                EqualMemories(store, before);
+                Equal(revision, MemoryStore.Revision);
+                ResolutionTest.Click(dialog, "_Confirmar");
+            });
+            EqualMemories(store, new PersonalMemory(survivor, "Prefiero descafeinado"), before[3], before[4]);
+            Equal(revision + 1, MemoryStore.Revision);
         }
         finally { window.Close(); }
     }

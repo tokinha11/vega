@@ -28,7 +28,7 @@ internal static class OverlayTests
             SavesOnlyOptedInCompletions, OptOutInvalidatesPendingSave, NewConversationDetachesSavedThread,
             BrowseAndResumeExplicitly, BrowseUnreadablePreview, DeleteClearsOnlyActiveThread, DeleteAfterOptOutClearsContext,
             DeleteAfterReenableClearsContext, MissingThreadIsNotRecreated, SaveFailureKeepsChatUsable,
-            MemoryRequiresExplicitConfirmation, MemoryCommandStopsWithoutChangingHistory,
+            MemoryRequiresExplicitConfirmation, MemoryCommandStopsWithoutChangingHistory, MemoryResolvesCommandAndSuggestion,
             UsesFreshOptedInMemories, MemoryFailuresAreVisible, MemoryAcceptsOpeningPunctuationAfterAddress,
             MemoryUsesLastReadIdentityWithoutChat, SuggestsOnlyAfterReplyAndWaitsForConsent,
             SkipsIndirectAndUnsuccessfulTurns, DiscardsStaleSuggestions, SemanticSearchSettingsRoundTrip,
@@ -939,6 +939,56 @@ internal static class OverlayTests
             Equal(exact, store.List().Single().Text);
             AssertCommandPrivate(w, null);
         }, memoryStore: () => { accesses++; return store; });
+    }
+
+    private static void MemoryResolvesCommandAndSuggestion()
+    {
+        var store = new MemoryStore(Path.Combine(scratch, "review-overlay", "memories.sqlite3"));
+        Guid id = store.Add("No prefiero el café");
+        WithOverlay(w =>
+        {
+            long revision = MemoryStore.Revision;
+            foreach (bool cancel in new[] { true, false })
+            {
+                Submit(w, "Vega recuerda que No prefiero el café.");
+                ResolutionTest.During(() => FindButton(w, "Guardar recuerdo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), dialog =>
+                {
+                    ResolutionTest.Click(dialog, "_Mantener ambos");
+                    ResolutionTest.HasText(dialog, "Se añadirá:\nNo prefiero el café.");
+                    Equal(1, store.List().Length);
+                    Equal(revision, MemoryStore.Revision);
+                    ResolutionTest.Click(dialog, cancel ? "_Cancelar" : "_Confirmar");
+                });
+                Equal(true, VisibleText(w, cancel ? "No se guardó ningún recuerdo." : "Recuerdo guardado en este equipo."));
+                Equal(cancel ? 1 : 2, store.List().Length);
+                Equal(cancel ? revision : revision + 1, MemoryStore.Revision);
+                Equal(id, store.List()[0].Id);
+                AssertCommandPrivate(w, null);
+            }
+
+            SetSuggestions(w, true);
+            Submit(w, "Prefiero el café");
+            Complete(w, "Respuesta original");
+            ResolutionTest.During(() => FindButton(w, "Guardar recuerdo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), dialog =>
+            {
+                var matches = Controls(dialog).OfType<CheckBox>().ToArray();
+                Equal(2, matches.Length);
+                matches[0].IsChecked = true;
+                ResolutionTest.Click(dialog, "_Ver resultado");
+                ResolutionTest.HasText(dialog, "Resultado:\nPrefiero el café");
+                Equal("No prefiero el café", store.List()[0].Text);
+                Equal(revision + 1, MemoryStore.Revision);
+                ResolutionTest.Click(dialog, "_Confirmar");
+            });
+            Equal(true, VisibleText(w, "Respuesta original"));
+            Equal(true, VisibleText(w, "Recuerdo guardado en este equipo."));
+            var saved = store.List();
+            Equal(2, saved.Length);
+            Equal(id, saved[0].Id);
+            Equal("Prefiero el café", saved[0].Text);
+            Equal("No prefiero el café.", saved[1].Text);
+            Equal(revision + 2, MemoryStore.Revision);
+        }, memoryStore: () => store);
     }
 
     private static void MemoryAcceptsOpeningPunctuationAfterAddress()

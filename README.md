@@ -33,13 +33,15 @@ If Vega cannot read its settings, text that is not recognized as a memory comman
 
 Right-click the Vega tray icon and choose **Recuerdos…** to view, edit or delete individual memories. Select **Editar** then **Guardar** to change one, or **Eliminar…** and confirm to remove it. This window does not send anything to a model. Vega keeps up to 32 entries of 500 UTF-16 units each, separately from chat history, in `%LOCALAPPDATA%\Vega\memories.sqlite3`. Windows DPAPI protects the text for your Windows user, not from other software running as you. Deleting a memory does not remove copies in previous replies or backups.
 
+When you save or edit a memory, Vega checks for equivalent text and clear contradictions locally. To check existing memories, open **Recuerdos… → Revisar…** and choose a memory with matches. Select only the entries you want to replace or combine, edit the result if needed, and choose **Ver resultado**. To leave the matching entries intact, choose **Mantener ambos** instead. The preview shows what will be added, updated, or deleted. Choose **Confirmar** to apply the preview or **Cancelar** to leave everything unchanged. If the stored list changes during review, start the review again.
+
 **Configuración… → Usar recuerdos** is independent of **Guardar historial** and off by default. When enabled without automatic search, each question includes all saved personal memories as context for the selected local model, including in new conversations and after engine changes. Only enable it with a trusted engine. Turning it off stops adding the memory list, but does not erase facts already quoted in a conversation or logged by an engine.
 
 #### Memory suggestions
 
 Enable **Configuración… → Sugerir recuerdos** and click **Guardar**. This option is off by default and independent of **Guardar historial** and **Usar recuerdos**.
 
-After answering, Vega can suggest saving a direct Spanish statement such as “Prefiero respuestas breves”, “Trabajo como desarrollador de software” or “Mi perro se llama Max”. Choose **Guardar recuerdo** or **No guardar**. Only confirmed suggestions become personal memories. Unlike explicit commands, these messages still go to the local chat model and appear in history if enabled.
+After answering, Vega can suggest saving a direct Spanish statement such as “Prefiero respuestas breves”, “Trabajo como desarrollador de software” or “Mi perro se llama Max”. Choose **Guardar recuerdo** or **No guardar**. Accepted suggestions go through the same conflict check as explicit saves. Unlike explicit commands, these messages still go to the local chat model and appear in history if enabled.
 
 Local rules make no additional model request and may miss indirect or multi-sentence messages. Turning suggestions off keeps saved memories and leaves **Vega, recuerda que…** available.
 

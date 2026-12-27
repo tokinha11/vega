@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -10,10 +11,10 @@ namespace Vega
 {
     internal sealed class MemoriesWindow : Window
     {
-        private static readonly Brush Ink = BrushOf("#EDF5FF");
+        internal static readonly Brush Ink = BrushOf("#EDF5FF");
         private static readonly Brush Muted = BrushOf("#B7C8E5");
         private static readonly Brush Accent = BrushOf("#9AF4FF");
-        private static readonly Brush Field = BrushOf("#0D1327");
+        internal static readonly Brush Field = BrushOf("#0D1327");
         private static readonly Brush Edge = BrushOf("#678EADE5");
 
         private readonly MemoryStore store;
@@ -23,6 +24,7 @@ namespace Vega
         private readonly Button edit = ActionButton("_Editar");
         private readonly Button delete = ActionButton("_Eliminar…");
         private readonly Button cancel = ActionButton("_Cancelar");
+        private readonly Button review = ActionButton("_Revisar…");
         private bool editing;
 
         public MemoriesWindow(MemoryStore store)
@@ -87,7 +89,10 @@ namespace Vega
             edit.Click += delegate { EditSelection(); };
             edit.Background = Accent;
             edit.Foreground = Field;
+            review.SetBinding(IsEnabledProperty, new Binding("IsEnabled") { Source = memories });
+            review.Click += delegate { ReviewMemories(); };
             actions.Children.Add(close);
+            actions.Children.Add(review);
             actions.Children.Add(delete);
             actions.Children.Add(cancel);
             actions.Children.Add(edit);
@@ -181,22 +186,40 @@ namespace Vega
             }
             try
             {
-                bool saved = store.Edit(selected.Id, editor.Text);
-                SetEditing(false);
-                RefreshMemories(saved ? "Recuerdo guardado." : "Este recuerdo ya no está guardado.");
-                memories.Focus();
+                bool saved = MemoryResolutionWindow.Save(this, store, editor.Text, selected);
+                if (!saved && editor.Text != selected.Text) return;
+                FinishEdit(saved ? "Recuerdo guardado." : "No se guardó ningún cambio.");
             }
             catch (ArgumentException error) { status.Text = error.Message; }
-            catch (InvalidDataException error)
-            {
-                SetEditing(false);
-                RefreshMemories(error.Message);
-                memories.Focus();
-            }
+            catch (InvalidDataException error) { FinishEdit(error.Message); }
+            catch (InvalidOperationException error) { FinishEdit(error.Message); }
             catch (Exception error)
             {
                 if (!MemoryStore.IsStorageError(error)) throw;
                 status.Text = "No se pudo guardar el recuerdo. Revisa el acceso a la carpeta de Vega y vuelve a intentarlo.";
+            }
+        }
+
+        private void FinishEdit(string feedback)
+        {
+            SetEditing(false);
+            RefreshMemories(feedback);
+            memories.Focus();
+        }
+
+        private void ReviewMemories()
+        {
+            if (editing) return;
+            try
+            {
+                string feedback = MemoryResolutionWindow.Review(this, store);
+                if (feedback != null) RefreshMemories(feedback);
+            }
+            catch (InvalidOperationException error) { RefreshMemories(error.Message); }
+            catch (Exception error)
+            {
+                if (!MemoryStore.IsStorageError(error)) throw;
+                status.Text = "No se pudieron revisar los recuerdos. Revisa el acceso a la carpeta de Vega.";
             }
         }
 
@@ -219,12 +242,12 @@ namespace Vega
             }
         }
 
-        private static TextBlock Text(string text, double size, Brush color)
+        internal static TextBlock Text(string text, double size, Brush color)
         {
             return new TextBlock { Text = text, FontSize = size, Foreground = color, TextWrapping = TextWrapping.Wrap };
         }
 
-        private static Button ActionButton(string name)
+        internal static Button ActionButton(string name)
         {
             return new Button { Content = name, MinHeight = 38, Padding = new Thickness(14, 5, 14, 5),
                 Margin = new Thickness(8, 6, 0, 0) };

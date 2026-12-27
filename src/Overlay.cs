@@ -648,16 +648,25 @@ namespace Vega
                 Search(text.Trim(), settings);
         }
 
-        private void ConfirmMemory(string text)
+        private void ConfirmMemory(string text, bool suggested = false)
         {
+            if (suggested)
+            {
+                suggestedMemory.Text = text;
+                suggestionPreview.Visibility = memoryConfirmation.Visibility = Visibility.Visible;
+                suggestionPreview.ScrollToTop();
+                SetPanelOpen(true, false);
+                return;
+            }
+
             ClearPrompt();
             Stop();
-            if (string.IsNullOrWhiteSpace(text) || text.Length > MemoryStore.MaxTextLength)
+            string problem = MemoryResolutionWindow.LengthProblem(text);
+            if (problem != null)
             {
                 BeginAnswer("");
                 SetState("ready", "Recuerdo no guardado");
-                ShowNotice(string.IsNullOrWhiteSpace(text) ? "El recuerdo no puede estar vacío." :
-                    "El recuerdo no puede superar " + MemoryStore.MaxTextLength + " unidades UTF-16.");
+                ShowNotice(problem);
                 return;
             }
             memoryConfirmation.Visibility = Visibility.Visible;
@@ -672,21 +681,26 @@ namespace Vega
             bool suggested = suggestionPreview.Visibility == Visibility.Visible;
             string text = suggested ? suggestedMemory.Text : query.Text;
             ClearMemoryConfirmation();
-            if (accepted && suggested) accepted = CanSuggest(lastChatSettings, ReadSettings());
+            var submitted = lastChatSettings;
+            if (accepted && suggested) accepted = CanSuggest(submitted, ReadSettings());
             string outcome = "No se guardó ningún recuerdo.";
             string state = "Recuerdo no guardado";
             if (accepted)
             {
                 try
                 {
-                    memoryStore().Add(text);
-                    outcome = "Recuerdo guardado en este equipo.";
-                    state = "Recuerdo guardado";
+                    if (MemoryResolutionWindow.Save(this, memoryStore(), text,
+                        stillAccepted: () => IsVisible && (!suggested || CanSuggest(submitted, ReadSettings()))))
+                    {
+                        outcome = "Recuerdo guardado en este equipo.";
+                        state = "Recuerdo guardado";
+                    }
                 }
                 catch (Exception error)
                 {
                     if (!MemoryStore.IsStorageError(error) && !(error is ArgumentException || error is InvalidOperationException)) throw;
-                    outcome = "No se pudo guardar el recuerdo. Revisa el acceso o el espacio para recuerdos.";
+                    outcome = error is InvalidOperationException && error.Message == MemoryResolutionWindow.StaleMessage
+                        ? error.Message : "No se pudo guardar el recuerdo. Revisa el acceso o el espacio para recuerdos.";
                 }
             }
             if (!suggested) SetState("ready", state);
@@ -840,13 +854,7 @@ namespace Vega
                     Guid? threadId = shouldSave ? SaveTurn(settings, current, text, reply) : null;
                     if (reviewedText == null) conversation.Add(text, reply, threadId);
                     replay.Visibility = Visibility.Visible;
-                    if (propose && CanSuggest(settings, current))
-                    {
-                        suggestedMemory.Text = text;
-                        suggestionPreview.Visibility = memoryConfirmation.Visibility = Visibility.Visible;
-                        suggestionPreview.ScrollToTop();
-                        SetPanelOpen(true, false);
-                    }
+                    if (propose && CanSuggest(settings, current)) ConfirmMemory(text, suggested: true);
                     else Place();
                     Speak();
                 });
