@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "comments": [
+    {
+      "id": "h6isv4gy",
+      "file": "01-luz.html",
+      "selector": "#query-popover",
+      "excerpt": "Pregunta para Vega ¿Qué es el patrón Saga?",
+      "comment": "En esta ventana vamos a tener que añadir más botones para futuras herramientas y funcionalidades que vamos añadir, como por ejemplo, la posibilidad de usar un recorte de un trozo de la pantalla que estamos viendo para preguntarle sobre algo en concreto, o también la posibilidad de seleccionar un trozo de texto que tenemos en pantalla para preguntarle sobre el.",
+      "createdAt": "2026-12-26T10:53:19.066Z",
+      "status": "resolved",
+      "sentAt": "2026-12-26T10:53:19.074Z",
+      "resolvedAt": "2026-12-26T10:57:52.218Z",
+      "resolution": "Añadí bajo la pregunta los botones Recortar pantalla y Seleccionar texto, con vista previa del fragmento y opción de quitarlo antes de enviar."
+    }
+  ]
+}

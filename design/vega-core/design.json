@@ -1,0 +1,7 @@
+{
+  "title": "Vega · Orbe principal",
+  "brief": "Solo el núcleo de Vega. Acerca el cursor y pulsa el orbe para probar la secuencia de escucha, pensamiento y respuesta sin activar el micrófono.",
+  "artboards": [
+    {"file":"01-core.html","title":"Orbe de cristal","tradeoff":"El cristal conserva su silueta mientras la luz y las partículas comunican la actividad. La voz se simula para probar la reacción visual de forma aislada.","width":848,"height":730}
+  ]
+}

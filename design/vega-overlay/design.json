@@ -1,0 +1,9 @@
+{
+  "title": "Vega · Invocación",
+  "brief": "Compara la misma consulta sobre una clase en tres ventanas flotantes. Pulsa el micrófono para simular una conversación sin grabar audio. Usa Esc para cerrar y vuelve a invocar Vega.",
+  "artboards": [
+    {"file":"01-singularity.html","title":"Singularity · Núcleo orbital","tradeoff":"El núcleo hace visible la conversación y atrae la mirada, pero ocupa más espacio sobre la clase.","width":1100,"height":720},
+    {"file":"02-horizon.html","title":"Horizon · Onda de voz","tradeoff":"La onda indica cuándo hablar sin tapar demasiado en vertical. La barra necesita más espacio a lo ancho.","width":1100,"height":720},
+    {"file":"03-nexus.html","title":"Nexus · Cápsula adaptable","tradeoff":"La cápsula deja libre la pantalla y se amplía para leer apuntes. Cambiar de forma añade una transición a la consulta.","width":1100,"height":720}
+  ]
+}

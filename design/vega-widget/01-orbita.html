@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Órbita · Consulta directa | Vega</title>
+<style>
+:root{color-scheme:dark;--night:#080C18;--navy:#0D152D;--cyan:#00F2FF;--violet:#883DFF;--blue:#1A66FF;--white:#FFFFFF;--muted:rgb(255 255 255 / .72);--line:rgb(255 255 255 / .16);--bar:48px;font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+*,*::before,*::after{box-sizing:border-box}body{margin:0;background:var(--night);color:var(--white)}button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}button:disabled{cursor:default;opacity:.5}[hidden]{display:none!important}.sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.icon{width:18px;height:18px;display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
+.desktop{position:relative;height:100vh;height:100dvh;min-height:180px;overflow:hidden;isolation:isolate}.wallpaper{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.shortcut{position:absolute;left:22px;top:24px;display:grid;justify-items:center;gap:7px;width:62px;font-size:12px;text-shadow:0 2px 6px var(--night)}.shortcut svg{width:33px;height:37px}.notes{position:absolute;right:9.5%;top:16%;width:min(650px,70vw);height:min(470px,65%);min-height:270px;overflow:hidden;border-radius:12px;border:1px solid var(--line);background:var(--night);box-shadow:0 32px 85px rgb(8 12 24 / .56);color:var(--muted);user-select:none}.notes-bar{height:45px;padding:0 14px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);background:var(--navy);font-size:12px}.notes-bar .icon{color:var(--cyan);width:15px}.window-controls{margin-left:auto;display:flex;gap:22px;color:var(--muted);font-size:14px}.notes-body{display:grid;grid-template-columns:158px 1fr;height:calc(100% - 45px)}.notebook{background:rgb(13 21 45 / .64);border-right:1px solid var(--line);padding:21px 10px;font-size:12px}.notebook b,.notebook span{display:block;padding:9px 10px}.notebook b{color:var(--white);font-size:11px;letter-spacing:.11em;text-transform:uppercase}.notebook .selected{color:var(--white);background:rgb(26 102 255 / .21);border-left:2px solid var(--blue);border-radius:4px}.page{min-width:0;padding:27px 28px}.page .overline{font-size:10px;letter-spacing:.16em;color:var(--cyan);font-weight:650}.page h1{margin:8px 0 6px;color:var(--white);font-size:clamp(22px,2.4vw,32px);font-weight:620;letter-spacing:-.04em;line-height:1.12}.page p{margin:0;font-size:13px}.page hr{border:0;border-top:1px solid var(--line);margin:18px 0}.page h2{color:var(--white);font-size:14px;margin:0 0 5px}.page ul{margin:7px 0 0;padding-left:17px;font-size:12px;line-height:1.8}.note{margin-top:17px;padding:10px 12px;border:1px solid var(--line);border-left:2px solid var(--violet);border-radius:5px;background:var(--navy);font-size:11px}
+.taskbar{position:absolute;inset:auto 0 0;height:var(--bar);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 14px;border-top:1px solid var(--line);background:rgb(8 12 24 / .93);z-index:3;user-select:none}.task-apps,.tray{display:flex;align-items:center;gap:16px}.task-apps{grid-column:2}.tray{grid-column:3;justify-self:end;gap:12px}.task-apps>svg{width:21px;height:21px}.task-apps .search,.tray .system{height:15px;width:15px}.pinned{display:grid;place-items:center;position:relative;width:28px;height:38px;color:var(--cyan)}.pinned::after{content:"";position:absolute;bottom:1px;width:12px;height:2px;border-radius:3px;background:var(--cyan)}.clock{display:grid;text-align:right;font-size:11px;line-height:1.25;color:var(--muted)}.tray-button{border:1px solid transparent;border-radius:8px;background:transparent;display:grid;place-items:center;width:34px;height:34px}.tray-button[aria-expanded=true]{background:rgb(0 242 255 / .09);border-color:rgb(0 242 255 / .28);color:var(--cyan)}.tray-button svg{width:17px;height:17px}.tray-button:hover,.tool:hover{background:rgb(255 255 255 / .12)}
+.workspace{position:absolute;inset:0 0 var(--bar);pointer-events:none;z-index:2}.widget{position:absolute;left:0;top:0;width:min(390px,calc(100% - 24px));pointer-events:auto}.glass{border:1px solid rgb(255 255 255 / .22);background:linear-gradient(130deg,rgb(26 102 255 / .13),transparent 54%,rgb(136 61 255 / .09)),rgb(8 12 24 / .94);box-shadow:0 16px 48px rgb(8 12 24 / .65),inset 0 1px rgb(255 255 255 / .09);backdrop-filter:blur(15px)}.dock{position:relative;border-radius:21px;padding:10px 13px 12px}.grip{height:24px;width:58px;display:grid;place-items:center;margin:-9px auto -1px;border:0;border-radius:10px;background:transparent;color:var(--muted);cursor:grab;touch-action:none}.grip[aria-pressed=true],.grip:active{cursor:grabbing;color:var(--cyan)}.grip span{width:28px;height:5px;border-top:1px solid currentColor;border-bottom:1px solid currentColor;border-radius:2px}.dock-main{display:grid;grid-template-columns:91px minmax(0,1fr);align-items:center;gap:10px;min-height:79px}.core{position:relative;display:grid;place-items:center;width:90px;height:82px;padding:0;border:0;background:none;border-radius:15px;isolation:isolate}.core::before{content:"";position:absolute;inset:-13px -13px;pointer-events:none;background:radial-gradient(ellipse,rgb(0 242 255 / .22),rgb(136 61 255 / .16) 39%,transparent 66%);opacity:.72}.orb{position:relative;width:102px;height:93px;overflow:visible;pointer-events:none}.orb-energy,.orb-orbits,.orb-glint,.wave i{transform-origin:center;transform-box:fill-box}.orb-energy{animation:breathe 5s ease-in-out infinite}.orb-orbits{animation:tilt 9s ease-in-out infinite}.orb-glint{animation:glint 4s ease-in-out infinite}.core:hover .orb,.core:focus-visible .orb{transform:scale(1.07)}.orb{transition:transform .18s ease-out}.identity{display:flex;align-items:center;justify-content:space-between;gap:5px}.wordmark{display:block;width:93px;height:21px}.tools{display:flex;gap:3px}.tool{display:grid;place-items:center;width:31px;height:31px;padding:0;border:1px solid transparent;border-radius:8px;color:var(--muted);background:none}.tool .icon{width:16px;height:16px}.tool[aria-expanded=true]{color:var(--cyan);border-color:rgb(0 242 255 / .35)}.status{display:flex;align-items:center;gap:7px;margin:2px 0 0;font-size:12px;color:var(--muted)}.status-dot{width:6px;height:6px;flex:none;border-radius:50%;background:var(--cyan);box-shadow:0 0 9px rgb(0 242 255 / .55)}.wave{height:15px;display:flex;align-items:center;gap:2px;margin-left:4px;color:var(--cyan)}.wave i{display:block;width:2px;height:var(--h);border-radius:2px;background:currentColor;opacity:.7}.wave i:nth-child(odd){--h:6px}.wave i:nth-child(even){--h:9px}.wave i:nth-child(3){--h:13px}.widget:not([data-state=ready]) .wave i{animation:wave .7s ease-in-out alternate infinite;animation-delay:calc(var(--n) * -110ms)}.widget[data-state=listening] .orb-energy{animation-duration:1.25s}.widget[data-state=thinking] .orb-orbits{animation:spin 3s linear infinite}.widget[data-state=speaking] .orb-glint{animation-duration:.7s}.widget[data-state=thinking] .wave,.widget[data-state=thinking] .status{color:var(--white)}.widget[data-state=thinking] .status-dot{background:var(--violet)}.widget[data-state=speaking] .status-dot{background:var(--white)}.widget[data-motion=off] *,body[data-paused] .widget *{animation-play-state:paused!important}.widget[data-motion=off] .orb{transition:none}
+@keyframes breathe{50%{transform:scale(1.08);opacity:.79}}@keyframes tilt{50%{transform:rotate(12deg) scale(1.025);opacity:.78}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes glint{50%{transform:scale(.88);opacity:.74}}@keyframes wave{from{transform:scaleY(.5);opacity:.55}to{transform:scaleY(1.2);opacity:1}}@keyframes arrive{from{transform:translateY(5px);opacity:0}to{transform:translateY(0);opacity:1}}
+.ask{display:flex;min-width:0;gap:5px;align-items:center;margin-top:5px;padding:3px 4px 3px 10px;border:1px solid rgb(255 255 255 / .27);border-radius:11px;background:rgb(13 21 45 / .72)}.ask:focus-within{border-color:var(--cyan)}.ask>svg{width:15px;height:15px;color:var(--muted)}.ask input{flex:1;min-width:0;height:32px;background:transparent;border:0;padding:0 4px;font-size:13px}.ask input:focus-visible{outline:none}.ask input::placeholder{color:var(--muted);opacity:1}.send{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:0;border-radius:8px;background:var(--cyan);color:var(--night)}.send:hover:not(:disabled){background:var(--white)}.send .icon{width:16px;height:16px}.widget[data-tone=violet] .glass{background:linear-gradient(133deg,rgb(136 61 255 / .28),transparent 67%),rgb(8 12 24 / .95);border-color:rgb(136 61 255 / .65)}.widget[data-tone=violet] .send{background:var(--white)}.widget[data-tone=violet] .wave{color:var(--white)}
+.panel{position:absolute;inset:auto 0 calc(100% + 10px);border-radius:18px;padding:15px;max-height:var(--panel-max,310px);overflow:auto;overscroll-behavior:contain;animation:arrive .16s ease-out}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}.panel-head h2{margin:0;font-size:15px;font-weight:650;letter-spacing:-.01em}.eyebrow{display:block;margin:0 0 3px;color:var(--cyan);font-size:10px;letter-spacing:.16em;font-weight:650;text-transform:uppercase}.panel p{font-size:13px;margin:0 0 8px;overflow-wrap:anywhere}.panel .fine{font-size:11px;color:var(--muted);margin:0}.panel .query{color:var(--muted);border-left:2px solid var(--blue);padding-left:9px}.prefs-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;column-gap:12px;row-gap:5px;padding:9px 0;border-top:1px solid var(--line);font-size:12px}.prefs-row span{display:block;font-weight:650}.prefs-row small{color:var(--muted);font-size:11px}.prefs-row select,.reset{background:var(--navy);border:1px solid rgb(255 255 255 / .32);border-radius:8px;min-height:31px;padding:3px 7px;font-size:12px}.reset:hover{border-color:var(--cyan)}.shortcut-key{display:inline-block;background:var(--navy);border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--white);font:inherit}.demo-note{position:absolute;left:33px;bottom:13px;margin:0;color:var(--white);text-shadow:0 1px 5px var(--night);font-size:11px;letter-spacing:.02em}
+@media(max-width:720px){.notes{top:13%;right:5%;width:82vw}.notes-body{grid-template-columns:110px 1fr}.page{padding:20px}.notebook{padding:14px 5px}}
+@media(max-width:470px){.notes{width:92vw;right:4%}.notes-body{grid-template-columns:1fr}.notebook,.shortcut,.task-apps .search,.tray .system{display:none}.taskbar{padding:0 8px}.task-apps,.tray{gap:7px}.demo-note{left:15px}.dock-main{grid-template-columns:74px minmax(0,1fr);gap:4px}.core{width:72px}.orb{width:85px;height:81px}.wordmark{width:75px}.tool{width:28px}}
+@media(max-height:350px){.demo-note{display:none}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}.widget[data-motion=off] .panel{animation:none}
+</style>
+</head>
+<body>
+<main class="desktop" aria-label="Escritorio de Windows simulado">
+  <svg class="wallpaper" viewBox="0 0 1280 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="sky" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#0D152D"/><stop offset=".52" stop-color="#1A66FF" stop-opacity=".32"/><stop offset="1" stop-color="#080C18"/></linearGradient>
+      <radialGradient id="atmos" cx=".77" cy=".45" r=".69"><stop stop-color="#1A66FF" stop-opacity=".69"/><stop offset="1" stop-color="#1A66FF" stop-opacity="0"/></radialGradient>
+      <linearGradient id="fold-a" x1=".2" y1=".1" x2=".8" y2=".92"><stop stop-color="#0D152D"/><stop offset=".32" stop-color="#1A66FF"/><stop offset=".51" stop-color="#00F2FF" stop-opacity=".76"/><stop offset=".61" stop-color="#1A66FF"/><stop offset="1" stop-color="#0D152D"/></linearGradient>
+      <linearGradient id="fold-b" x1=".1" y1=".6" x2=".78" y2=".19"><stop stop-color="#080C18"/><stop offset=".52" stop-color="#0D152D"/><stop offset=".86" stop-color="#1A66FF"/><stop offset="1" stop-color="#00F2FF"/></linearGradient>
+      <linearGradient id="fold-c" x1=".2" y1=".85" x2=".82" y2=".05"><stop stop-color="#0D152D"/><stop offset=".55" stop-color="#1A66FF"/><stop offset=".79" stop-color="#00F2FF"/><stop offset="1" stop-color="#1A66FF"/></linearGradient>
+      <linearGradient id="fold-d" x1=".6" y1=".2" x2=".35" y2=".94"><stop stop-color="#1A66FF"/><stop offset=".53" stop-color="#0D152D"/><stop offset="1" stop-color="#883DFF"/></linearGradient>
+      <linearGradient id="rim" x2=".8" y2="1"><stop stop-color="#00F2FF" stop-opacity="0"/><stop offset=".5" stop-color="#00F2FF"/><stop offset="1" stop-color="#883DFF" stop-opacity="0"/></linearGradient>
+    </defs>
+    <path d="M0 0h1280v800H0z" fill="#080C18"/><path d="M0 0h1280v800H0z" fill="url(#sky)"/><path d="M0 0h1280v800H0z" fill="url(#atmos)"/>
+    <path d="M148 800C324 698 566 640 693 503 826 359 796 115 990 61c110-31 215 36 290 58v681Z" fill="url(#fold-a)" opacity=".66"/>
+    <path d="M258 800C401 738 705 680 828 516c111-147 47-288 178-399 87-74 203-43 274 57v626Z" fill="url(#fold-b)"/>
+    <path d="M563 800C704 687 979 731 1070 574c66-113-4-216 40-322 29-72 105-111 170-96v644Z" fill="url(#fold-c)" opacity=".84"/>
+    <path d="M687 800c128-104 332-81 431-193 105-120 23-271 70-365 21-43 58-67 92-73v631Z" fill="url(#fold-b)"/>
+    <path d="M397 800c201-52 338-112 419-181 130-111 96-206 157-289-31 106 64 191-16 313-52 79-165 130-269 157Z" fill="url(#fold-d)" opacity=".72"/>
+    <path d="M148 800C324 698 566 640 693 503 826 359 796 115 990 61c110-31 215 36 290 58M563 800c141-113 416-69 507-226 66-113-4-216 40-322 29-72 105-111 170-96M397 800c201-52 338-112 419-181 130-111 96-206 157-289" fill="none" stroke="url(#rim)" stroke-width="2" opacity=".48"/>
+  </svg>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 1C13.4 8.6 15.4 10.6 23 12 15.4 13.4 13.4 15.4 12 23 10.6 15.4 8.6 13.4 1 12 8.6 10.6 10.6 8.6 12 1Z" fill="currentColor"/></symbol>
+    <symbol id="i-notes" viewBox="0 0 24 24"><path d="M5 4h13v16H5zM8 4v16m3-11h4m-4 4h4"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m9 3-.8 2.8-2.7.7-2 2 1.4 2.5v2l-1.4 2.5 2 2 2.7.7L9 21h6l.8-2.8 2.7-.7 2-2-1.4-2.5v-2l1.4-2.5-2-2-2.7-.7L15 3Z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M5 15h14"/></symbol>
+    <symbol id="i-reply" viewBox="0 0 24 24"><path d="M5 20v-3H3V5h18v12H9zM8 10h8m-8 3h5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></symbol>
+  </svg>
+  <div class="shortcut" aria-hidden="true"><svg viewBox="0 0 35 40"><path d="M5 9h25l-3 27H8Z" fill="#0D152D" stroke="#FFFFFF" stroke-opacity=".7"/><path d="M3 9h29M12 8V5h11v3m-10 8v12m9-12v12" fill="none" stroke="#FFFFFF" stroke-opacity=".7" stroke-linecap="round"/></svg>Papelera</div>
+  <article class="notes" aria-label="Ejemplo de una ventana de apuntes de clase">
+    <div class="notes-bar"><svg class="icon" aria-hidden="true"><use href="#i-notes"/></svg>Bloc de clase <span class="window-controls" aria-hidden="true"><span>−</span><span>□</span><span>×</span></span></div>
+    <div class="notes-body">
+      <div class="notebook" aria-label="Temas"><b>Física II</b><span>01 · Cinemática</span><span class="selected">02 · Leyes de Newton</span><span>03 · Energía</span></div>
+      <div class="page"><p class="overline">MECÁNICA CLÁSICA · UNIDAD 02</p><h1>Leyes de Newton</h1><p>Apuntes de clase · 24 de octubre</p><hr><h2>Fuerza neta y aceleración</h2><p>La aceleración tiene la dirección de la fuerza neta: <strong>ΣF = m · a</strong>.</p><ul><li>Dibuja primero el diagrama de cuerpo libre.</li><li>Elige los ejes antes de descomponer las fuerzas.</li></ul><div class="note"><strong>Para repasar:</strong> ¿por qué la acción y la reacción no se anulan?</div></div>
+    </div>
+  </article>
+  <div class="workspace" id="workspace">
+    <p class="demo-note">Prototipo local · Invoca Vega con <kbd class="shortcut-key">Alt</kbd> + <kbd class="shortcut-key">V</kbd></p>
+    <section class="widget" id="vega" aria-label="Asistente Vega" data-state="ready" data-tone="cyan" data-motion="system">
+      <div class="dock glass" id="dock">
+        <button class="grip" id="grip" type="button" title="Mover Vega: arrastra o usa las flechas" aria-label="Mover Vega: arrastra o usa las flechas" aria-pressed="false"><span aria-hidden="true"></span></button>
+        <div class="dock-main">
+          <button class="core" id="core" type="button" title="Simular una consulta por voz" aria-label="Simular una consulta por voz">
+            <svg class="orb" aria-hidden="true" viewBox="0 0 120 108">
+              <defs>
+                <radialGradient id="sphere" cx=".38" cy=".23" r=".81"><stop stop-color="#00F2FF" stop-opacity=".42"/><stop offset=".32" stop-color="#1A66FF" stop-opacity=".24"/><stop offset=".62" stop-color="#0D152D" stop-opacity=".32"/><stop offset=".86" stop-color="#883DFF" stop-opacity=".34"/><stop offset="1" stop-color="#883DFF" stop-opacity=".72"/></radialGradient>
+                <linearGradient id="shell" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#00F2FF"/><stop offset=".46" stop-color="#1A66FF" stop-opacity=".38"/><stop offset=".68" stop-color="#883DFF" stop-opacity=".18"/><stop offset="1" stop-color="#883DFF"/></linearGradient>
+                <radialGradient id="star-glow"><stop stop-color="#FFFFFF" stop-opacity=".98"/><stop offset=".26" stop-color="#00F2FF" stop-opacity=".62"/><stop offset=".58" stop-color="#1A66FF" stop-opacity=".29"/><stop offset="1" stop-color="#883DFF" stop-opacity="0"/></radialGradient>
+                <filter id="bloom" x="-45%" y="-45%" width="190%" height="190%"><feGaussianBlur stdDeviation="2.3"/></filter>
+              </defs>
+              <g class="orb-energy">
+                <circle cx="60" cy="53" r="39" fill="url(#sphere)" stroke="url(#shell)" stroke-width="2"/>
+                <circle cx="60" cy="53" r="35" fill="none" stroke="url(#shell)" stroke-opacity=".44"/>
+                <path d="M24 49c2-20 17-34 34-34M73 89c13-5 23-16 25-32" fill="none" stroke="url(#shell)" stroke-width="7" filter="url(#bloom)"/>
+                <path d="M23 51c2-17 13-31 29-35M72 90c14-5 24-16 26-31" fill="none" stroke="url(#shell)" stroke-linecap="round" stroke-width="2.4"/>
+                <path d="M29 36c3-6 8-11 13-14" fill="none" stroke="#FFFFFF" stroke-opacity=".8" stroke-linecap="round"/>
+              </g>
+              <g class="orb-orbits" stroke="url(#shell)" fill="none" stroke-width="1">
+                <ellipse cx="60" cy="53" rx="54" ry="17" transform="rotate(-25 60 53)"/>
+                <ellipse cx="60" cy="53" rx="48" ry="21" transform="rotate(40 60 53)" opacity=".81"/>
+                <ellipse cx="60" cy="53" rx="51" ry="19" transform="rotate(-61 60 53)" opacity=".54"/>
+                <circle cx="14" cy="66" r="1.7" fill="#00F2FF" stroke="none"/><circle cx="103" cy="34" r="1.8" fill="#FFFFFF" stroke="none"/><circle cx="96" cy="80" r="1.6" fill="#883DFF" stroke="none"/>
+              </g>
+              <g class="orb-glint">
+                <circle cx="60" cy="53" r="32" fill="url(#star-glow)"/>
+                <path d="M60 26C62 46 67 50 89 53 67 56 62 61 60 80 57 61 53 56 31 53 53 50 57 46 60 26Z" fill="#FFFFFF"/>
+                <path d="M83 29q.5 5.5 6 6-5.5.5-6 6-.5-5.5-6-6 5.5-.5 6-6ZM38 68q.4 3.6 4 4-3.6.4-4 4-.4-3.6-4-4 3.6-.4 4-4Z" fill="#FFFFFF" opacity=".8"/>
+              </g>
+            </svg>
+          </button>
+          <div>
+            <div class="identity">
+              <svg class="wordmark" viewBox="0 0 110 24" role="img" aria-label="VEGA"><path d="m1 4 10 16L21 4M46 4H31v16h15M31 12h12m34-8H64a6 6 0 0 0-6 6v4a6 6 0 0 0 6 6h13v-8h-8m18 8L97 4l11 16m-17-5h13" fill="none" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="square" stroke-linejoin="round"/><circle cx="11" cy="8" r="2.15" fill="#00F2FF"/></svg>
+              <div class="tools">
+                <button class="tool" id="replyButton" type="button" title="Ver respuesta" aria-label="Ver respuesta" aria-controls="reply" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg></button>
+                <button class="tool" id="gear" type="button" title="Configuración" aria-label="Configuración" aria-controls="settings" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg></button>
+                <button class="tool" id="hide" type="button" title="Ocultar Vega" aria-label="Ocultar Vega"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+              </div>
+            </div>
+            <div class="status"><span class="status-dot" aria-hidden="true"></span><span id="status" role="status">Lista para ayudarte</span><span class="wave" aria-hidden="true"><i style="--n:1"></i><i style="--n:2"></i><i style="--n:3"></i><i style="--n:4"></i><i style="--n:5"></i></span></div>
+          </div>
+        </div>
+        <form class="ask" id="ask">
+          <svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg><label class="sr" for="question">Escribe tu consulta</label><input id="question" placeholder="Pregúntale a Vega…" autocomplete="off" maxlength="240">
+          <button class="send" id="send" type="submit" title="Enviar consulta" aria-label="Enviar consulta" disabled><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
+          <button class="send" id="stop" type="button" title="Detener" aria-label="Detener" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg></button>
+        </form>
+      </div>
+      <section class="panel glass" id="reply" aria-labelledby="replyTitle" hidden>
+        <div class="panel-head"><div><span class="eyebrow">Consulta directa</span><h2 id="replyTitle">Respuesta de Vega</h2></div><button class="tool" id="closeReply" type="button" title="Plegar respuesta" aria-label="Plegar respuesta"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+        <p class="query" id="quotedQuestion"></p><p id="answer" aria-live="polite"></p><p class="fine">Simulación local · Sin micrófono ni conexión.</p>
+      </section>
+      <section class="panel glass" id="settings" aria-labelledby="settingsTitle" hidden>
+        <div class="panel-head"><div><span class="eyebrow">Vega · Preferencias</span><h2 id="settingsTitle">Apariencia del widget</h2></div><button class="tool" id="closeSettings" type="button" title="Cerrar configuración" aria-label="Cerrar configuración"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+        <div class="prefs-row"><label for="tone"><span>Acabado del cristal</span><small>Vista previa en el widget</small></label><select id="tone"><option value="cyan">Cian orbital</option><option value="violet">Violeta estelar</option></select></div>
+        <div class="prefs-row"><label for="motion"><span>Movimiento del orbe</span><small>Respeta la reducción de movimiento</small></label><select id="motion"><option value="system">Según el sistema</option><option value="off">Sin movimiento</option></select></div>
+        <div class="prefs-row"><div><span>Posición del widget</span><small>Vuelve a la esquina inferior izquierda</small></div><button class="reset" id="reset" type="button">Restablecer</button></div>
+        <p class="fine">Invocar u ocultar: <kbd class="shortcut-key">Alt</kbd> + <kbd class="shortcut-key">V</kbd></p>
+      </section>
+    </section>
+  </div>
+  <footer class="taskbar" aria-label="Barra de tareas">
+    <div class="task-apps" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="#1A66FF"><path d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/></svg>
+      <svg viewBox="0 0 24 24" class="icon search"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
+      <svg viewBox="0 0 24 24"><path d="M2 6h8l2 3h10v11H2Z" fill="#1A66FF"/><path d="M2 10h20l-2 10H2Z" fill="#00F2FF" opacity=".78"/></svg>
+      <span class="pinned"><svg class="icon"><use href="#i-notes"/></svg></span>
+    </div>
+    <div class="tray">
+      <button class="tray-button" id="tray" type="button" title="Ocultar Vega (Alt + V)" aria-label="Ocultar Vega (Alt + V)" aria-controls="vega" aria-expanded="true"><svg aria-hidden="true"><use href="#i-star"/></svg></button>
+      <svg class="icon system" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9a15 15 0 0 1 18 0M6 13a10 10 0 0 1 12 0m-9 4a5 5 0 0 1 6 0m-3 3h.01"/></svg>
+      <div class="clock" aria-hidden="true"><span>10:42</span><span>24/10/2025</span></div>
+    </div>
+  </footer>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const widget = el('vega'), workspace = el('workspace'), grip = el('grip');
+const core = el('core'), tray = el('tray'), gear = el('gear'), replyButton = el('replyButton');
+const reply = el('reply'), settings = el('settings'), input = el('question'), send = el('send'), stop = el('stop');
+const tone = el('tone'), motion = el('motion');
+const storageKey = 'vega-orbita-preview';
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch { /* The preview also works without storage. */ }
+let preferred = Number.isFinite(saved.position?.x) && Number.isFinite(saved.position?.y) ? saved.position : null;
+let visible = {x: 0, y: 0};
+let drag = null;
+let timer = 0;
+let panel = null;
+const states = {ready: 'Lista para ayudarte', listening: 'Escuchando…', thinking: 'Pensando…', speaking: 'Respondiendo…'};
+tone.value = saved.tone === 'violet' ? 'violet' : 'cyan';
+motion.value = saved.motion === 'off' ? 'off' : 'system';
+function remember() {
+  try { localStorage.setItem(storageKey, JSON.stringify({position: preferred, tone: tone.value, motion: motion.value})); } catch { /* In-memory interaction remains available. */ }
+}
+function appearance() {
+  widget.dataset.tone = tone.value;
+  widget.dataset.motion = motion.value;
+}
+function limits() {
+  const width = workspace.clientWidth, height = workspace.clientHeight;
+  const maxY = Math.max(0, height - widget.offsetHeight - 8);
+  return {maxX: Math.max(0, width - widget.offsetWidth - 8), maxY, minY: Math.min(maxY, panel ? panel.offsetHeight + 18 : 8)};
+}
+function place(point, bounds = limits()) {
+  visible = {
+    x: Math.max(Math.min(8, bounds.maxX), Math.min(bounds.maxX, point.x)),
+    y: Math.max(bounds.minY, Math.min(bounds.maxY, point.y))
+  };
+  widget.style.transform = `translate(${visible.x}px, ${visible.y}px)`;
+}
+function layout() {
+  if (widget.hidden) return;
+  widget.style.setProperty('--panel-max', `${Math.min(310, Math.max(24, workspace.clientHeight - widget.offsetHeight - 26))}px`);
+  place(preferred ?? {x: workspace.clientWidth <= 470 ? 14 : 32, y: workspace.clientHeight - widget.offsetHeight - 34});
+}
+function showPanel(next, focusTarget) {
+  panel = next;
+  settings.hidden = next !== settings;
+  reply.hidden = next !== reply;
+  gear.setAttribute('aria-expanded', String(next === settings));
+  replyButton.setAttribute('aria-expanded', String(next === reply));
+  layout();
+  focusTarget?.focus();
+}
+function setState(state, focusTarget) {
+  const busy = state !== 'ready';
+  widget.dataset.state = state;
+  el('status').textContent = states[state];
+  stop.hidden = !busy;
+  send.hidden = busy;
+  send.disabled = !input.value.trim();
+  const label = busy ? 'Detener la demostración' : 'Simular una consulta por voz';
+  core.setAttribute('aria-label', label);
+  core.title = label;
+  focusTarget?.focus();
+}
+function cancel(focusTarget) {
+  clearTimeout(timer);
+  setState('ready', focusTarget);
+}
+function answerFor(question) {
+  const normalized = question.toLocaleLowerCase('es');
+  if (/acci[oó]n|reacci[oó]n|tercera/.test(normalized)) return 'La acción y la reacción tienen la misma intensidad y sentidos opuestos, pero actúan sobre cuerpos distintos. Si empujas la pared, tu fuerza actúa sobre la pared y la de la pared actúa sobre ti.';
+  if (/newton|fuerza|aceleraci[oó]n|f[ií]sica/.test(normalized)) return 'Suma las fuerzas de cada eje para hallar la fuerza neta. Con ΣF = m · a, una fuerza neta de 6 N sobre una masa de 2 kg produce una aceleración de 3 m/s².';
+  return 'Esta maqueta no genera respuestas a preguntas abiertas. Para ver un ejemplo, prueba «¿Qué dice la tercera ley de Newton?».';
+}
+function respond(question) {
+  setState('speaking');
+  el('quotedQuestion').textContent = question;
+  el('answer').textContent = answerFor(question);
+  replyButton.hidden = false;
+  if (panel !== settings) showPanel(reply);
+  timer = setTimeout(() => cancel(document.activeElement === stop ? input : undefined), 1500);
+}
+function think(question) {
+  setState('thinking');
+  timer = setTimeout(() => respond(question), 950);
+}
+function invoke(show) {
+  if (!show) {
+    showPanel(null);
+    cancel();
+  }
+  widget.hidden = !show;
+  const label = `${show ? 'Ocultar' : 'Invocar'} Vega (Alt + V)`;
+  tray.title = label;
+  tray.setAttribute('aria-label', label);
+  tray.setAttribute('aria-expanded', String(show));
+  if (show) { layout(); input.focus(); } else tray.focus();
+}
+core.addEventListener('click', () => {
+  if (widget.dataset.state !== 'ready') { cancel(); return; }
+  setState('listening');
+  timer = setTimeout(() => think('¿Por qué la acción y la reacción no se anulan?'), 1150);
+});
+el('ask').addEventListener('submit', event => {
+  event.preventDefault();
+  const question = input.value.trim();
+  if (!question || widget.dataset.state !== 'ready') return;
+  input.value = '';
+  input.focus();
+  think(question);
+});
+input.addEventListener('input', () => { send.disabled = !input.value.trim(); });
+stop.addEventListener('click', () => cancel(input));
+tray.addEventListener('click', () => invoke(widget.hidden));
+el('hide').addEventListener('click', () => invoke(false));
+gear.addEventListener('click', () => panel === settings ? showPanel(null) : showPanel(settings, tone));
+replyButton.addEventListener('click', () => panel === reply ? showPanel(null) : showPanel(reply, el('closeReply')));
+el('closeSettings').addEventListener('click', () => showPanel(null, gear));
+el('closeReply').addEventListener('click', () => showPanel(null, replyButton));
+for (const select of [tone, motion]) select.addEventListener('change', () => { appearance(); remember(); });
+el('reset').addEventListener('click', () => { preferred = null; layout(); remember(); });
+grip.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || drag) return;
+  drag = {id:event.pointerId, x:event.clientX, y:event.clientY, start:visible, bounds:limits(), moved:false};
+  grip.setPointerCapture(event.pointerId);
+  grip.setAttribute('aria-pressed', 'true');
+});
+grip.addEventListener('pointermove', event => {
+  if (event.pointerId !== drag?.id) return;
+  const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+  if (!dx && !dy && !drag.moved) return;
+  drag.moved = true;
+  place({x:drag.start.x + dx, y:drag.start.y + dy}, drag.bounds);
+});
+grip.addEventListener('lostpointercapture', event => {
+  if (event.pointerId !== drag?.id) return;
+  if (drag.moved) { preferred = visible; remember(); }
+  drag = null;
+  grip.setAttribute('aria-pressed', 'false');
+});
+grip.addEventListener('keydown', event => {
+  const step = event.shiftKey ? 40 : 12;
+  const delta = {ArrowLeft:[-step,0], ArrowRight:[step,0], ArrowUp:[0,-step], ArrowDown:[0,step]}[event.key];
+  if (!delta) return;
+  event.preventDefault();
+  place({x:visible.x + delta[0], y:visible.y + delta[1]});
+  preferred = visible;
+  remember();
+});
+document.addEventListener('keydown', event => {
+  if (event.altKey && !event.ctrlKey && !event.metaKey && event.code === 'KeyV') {
+    event.preventDefault();
+    if (!event.repeat) invoke(widget.hidden);
+  } else if (event.key === 'Escape' && !widget.hidden && !event.defaultPrevented) {
+    if (panel) showPanel(null, panel === settings ? gear : replyButton);
+    else if (widget.dataset.state !== 'ready') cancel(input);
+    else invoke(false);
+  }
+});
+function syncVisibility() {
+  document.body.toggleAttribute('data-paused', document.hidden);
+}
+document.addEventListener('visibilitychange', syncVisibility);
+window.addEventListener('resize', layout);
+appearance();
+syncVisibility();
+layout();
+</script>
+</body>
+</html>

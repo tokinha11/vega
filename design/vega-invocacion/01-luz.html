@@ -1,0 +1,1144 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vega — Luz</title>
+<style>
+  :root { --taskbar-height: 48px; color-scheme: dark; }
+  body { margin: 0; }
+
+  /* WIDGET: geometry, visual surface and interaction states. */
+  #vega-widget {
+    --orb-width: 136px;
+    --edge: 12px;
+    --panel-width: 344px;
+    --ink: #f0f7ff;
+    --muted: #becde1;
+    --accent: #b6f5ff;
+    position: fixed;
+    inset: 0 0 var(--taskbar-height);
+    z-index: 20;
+    pointer-events: none;
+    color: var(--ink);
+    font: 14px/1.5 system-ui, sans-serif;
+  }
+  #vega-widget [hidden], #vega-widget[hidden] { display: none; }
+  #vega-widget *, #vega-widget *::before { box-sizing: border-box; }
+  #vega-widget .vega-sr {
+    position: absolute; width: 1px; height: 1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+
+  #orb-dock {
+    position: absolute;
+    z-index: 1;
+    right: var(--edge);
+    bottom: var(--edge);
+    width: min(var(--orb-width), calc(100% - var(--edge)), calc((100dvh - var(--taskbar-height) - var(--edge)) * 848 / 730));
+    aspect-ratio: 848 / 730;
+  }
+  @media (prefers-reduced-motion:no-preference) {
+    #scene { animation: materialize .32s cubic-bezier(.2,.8,.2,1) both; }
+    @keyframes materialize { from { opacity:0; transform:translateY(12px) scale(.5); } }
+  }
+  #scene { display: block; width: 100%; height: 100%; }
+  #orb {
+    position: absolute; left: 22.7594%; top: 18.2192%; width: 54.9528%; height: 63.8356%;
+    border: 0; border-radius: 50%; padding: 0; background: transparent;
+    pointer-events: auto; touch-action: none; cursor: grab; -webkit-tap-highlight-color: transparent;
+  }
+  #orb::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit;
+    background: radial-gradient(circle at 34% 30%, #ddffff 0, #5998ce 10%, #192b61 43%, #312768 67%, #8b87f5 96%);
+    box-shadow: 0 0 18px #76adff70;
+  }
+  .is-rendered #orb::before { display: none; }
+  #vega-widget[data-dragging] #orb { cursor: grabbing; }
+  #vega-widget :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+  #query-popover {
+    position: absolute;
+    left: var(--panel-x, 0px);
+    top: var(--panel-y, 0px);
+    width: min(var(--panel-width), calc(100% - var(--edge) * 2));
+    max-height: var(--panel-height, calc(100% - var(--edge) * 2));
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 14px;
+    border: 1px solid #a4c7f54d;
+    border-radius: 19px;
+    background: linear-gradient(155deg, #253449f2, #111827f7 65%);
+    backdrop-filter: blur(20px);
+    box-shadow: 0 14px 36px #080f2780, inset 0 1px #e4faff18;
+    pointer-events: auto;
+    animation: vega-arrive 180ms ease-out both;
+    transform-origin: var(--panel-origin, right bottom);
+  }
+  @keyframes vega-arrive {
+    from { opacity: 0; transform: scale(.96); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @media (prefers-reduced-motion: reduce) { #query-popover { animation: none; } }
+  #query-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  #vega-widget button, #vega-widget input { font: inherit; }
+  #query-input {
+    min-width: 0; min-height: 44px; padding: 8px 11px;
+    color: var(--ink); background: #101927; border: 1px solid #7391b7; border-radius: 11px;
+  }
+  #query-input::placeholder { color: var(--muted); }
+  #query-send {
+    display: grid; place-items: center; width: 44px; height: 44px;
+    color: #0c2532; background: var(--accent); border: 0; border-radius: 11px; cursor: pointer;
+  }
+  #query-send:hover { background: #e0fbff; }
+  #query-send svg { width: 18px; height: 18px; }
+  #query-tools { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  #query-popover button.query-tool {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 34px; padding: 4px 8px; border: 1px solid #7391b7; border-radius: 8px;
+    background: #101927; color: var(--ink); font-size: 12px; cursor: pointer;
+  }
+  #query-popover button.query-tool:hover { border-color: var(--accent); background: #253449; }
+  #query-tools svg, #query-remove-context svg { flex: 0 0 16px; width: 16px; height: 16px; }
+  #query-context {
+    display: flex; gap: 8px; align-items: center; margin-top: 8px; padding: 5px 6px 5px 8px;
+    background: #101927; border: 1px solid #7391b7; border-radius: 9px;
+  }
+  #query-context-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #query-context-label { display: block; color: var(--accent); font-size: 12px; }
+  #query-context-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); font-size: 12px; }
+  #query-context-image { flex: none; position: relative; overflow: hidden; border-radius: 4px; background: #253449; }
+  #query-context-image > .desk { position: absolute; transform-origin: top left; }
+  #query-context-image > .desk * { box-sizing: content-box; }
+  #query-popover button#query-remove-context { width: 34px; padding: 0; }
+
+  #vega-widget:has(#query-picker[open]) :is(#orb-dock, #query-popover) { visibility: hidden; }
+  #query-picker {
+    visibility: visible; pointer-events: auto; overflow: hidden; position: fixed;
+    inset: 0 0 var(--taskbar-height); width: 100%; height: auto; max-width: none; max-height: none;
+    margin: 0; padding: 0; border: 0; background: transparent; color: var(--ink);
+  }
+  #query-picker::backdrop { background: transparent; }
+  #query-picker[data-tool="text"] { display: grid; place-items: center; padding: 12px; background: #101927bb; }
+  #query-picker[data-tool="text"]:not([open]) { display: none; }
+  #query-crop-area { position: absolute; inset: 0; overflow: hidden; cursor: crosshair; touch-action: none; }
+  #query-crop-area:focus-visible { outline-offset: -3px; }
+  #query-crop-box {
+    position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 200vmax #101927a8;
+    pointer-events: none;
+  }
+  #query-picker-controls {
+    width: min(390px, 100%); max-height: 100%; overflow: auto; padding: 12px;
+    border: 1px solid #7391b7; border-radius: 12px; background: #101927;
+    box-shadow: 0 12px 30px #080f2780;
+  }
+  #query-picker[data-tool="crop"] #query-picker-controls {
+    position: absolute; right: 12px; bottom: 12px;
+    width: min(390px, calc(100% - 24px)); max-height: calc(100% - 24px);
+  }
+  #query-picker-title { margin: 0; font-size: 15px; }
+  #query-picker-help { margin: 4px 0 8px; color: var(--muted); font-size: 12px; }
+  #query-notes {
+    display: block; width: 100%; resize: vertical; min-height: 64px; max-height: 42dvh;
+    padding: 8px; border: 1px solid #7391b7; border-radius: 8px; background: #253449;
+    color: var(--ink); font: inherit;
+  }
+  #query-picker-status:not(.vega-sr) { display: block; margin-top: 6px; color: var(--accent); font-size: 12px; }
+  #query-picker-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+  #query-example {
+    display: block; min-height: 36px; margin-top: 5px; padding: 4px 2px;
+    color: var(--accent); border: 0; border-radius: 4px; background: none;
+    text-align: left; cursor: pointer;
+  }
+  #query-example:hover { text-decoration: underline; }
+  #query-answer { overflow-wrap: anywhere; }
+  #query-answer:not(:empty) { margin-top: 9px; padding-top: 11px; border-top: 1px solid #a4c7f540; }
+  #query-answer p { margin: 0; }
+  #query-answer p + p { margin-top: 5px; }
+  #query-answer .vega-source { color: var(--accent); font-size: 13px; font-variant-numeric: tabular-nums; }
+  #query-answer .vega-progress { color: var(--muted); }
+</style>
+</head>
+<body>
+<style>
+.desk,.task {position:fixed;left:0;right:0;font:14px 'Segoe UI',system-ui,sans-serif;color:#f4f6fd;user-select:none;box-sizing:border-box}
+.desk {inset:0 0 48px;overflow:hidden;background:radial-gradient(ellipse at 29% 42%,#95b8d5 0,#708fc1 22%,#37477c 52%,#182648 75%,#11192e);pointer-events:none}
+.desk>svg{width:100%;height:100%;position:absolute;inset:0}
+.desk aside{position:absolute;left:6.5%;top:10%;width:min(68%,880px);height:78%;overflow:hidden;border-radius:12px;border:1px solid #ffffff36;box-shadow:0 25px 55px #03071e66;background:#191e2a;color:#c5cfdf}
+.desk header{display:flex;align-items:center;gap:12px;padding:0 17px;height:41px;border-bottom:1px solid #ffffff0f;background:#202632;font-size:12px;color:#c4cbd7}
+.desk header b{width:15px;height:17px;border-radius:3px;background:linear-gradient(90deg,#8b82d4 24%,#b5aaf6 25%)}
+.desk header span{margin-left:auto;word-spacing:20px}
+.desk article{max-width:590px;margin:auto;padding:clamp(20px,4.4vh,48px) 7%;box-sizing:content-box}
+.desk small{font-size:11px;letter-spacing:1.6px;color:#a6b9d1;font-weight:600}
+.desk h1{font:500 clamp(26px,3vw,40px)/1.2 Georgia,serif;color:#f0ede6;margin:11px 0 16px;letter-spacing:-.7px}
+.desk p{font-size:15px;line-height:1.65;margin:10px 0 18px}
+.desk .flow{display:flex;align-items:center;gap:10px;margin:26px 0;color:#8495ad}
+.desk .flow span{flex:1;background:#242c3a;border:1px solid #3b4659;border-radius:6px;padding:14px 0;text-align:center;color:#e0e5ee;font-size:13px}
+.desk .flow span:last-child{color:#efbdad;background:#382d32;border-color:#59434a}
+.desk hr{border:0;border-top:1px solid #343a48;margin:24px 0}
+.desk strong{font-weight:550;color:#eeeff6;font-size:17px}
+.desk .stamp{color:#b0b9cb;font-size:12px;display:flex;gap:10px;align-items:center;margin-top:22px}
+.desk .stamp i{background:#7283a5;height:3px;flex:1;border-radius:2px;background:linear-gradient(90deg,#afa6df 57%,#3e4659 57%)}
+.task{bottom:0;height:48px;display:flex;align-items:center;justify-content:center;gap:21px;background:#11192bf5;border-top:1px solid #ffffff1f}
+.task .apps,.task .system{display:flex;align-items:center;gap:21px}
+.task .system{position:absolute;right:14px;gap:12px;font-size:11px;text-align:right;line-height:15px}
+.task #tray{all:unset;box-sizing:border-box;cursor:pointer;width:36px;height:36px;text-align:center;font-size:22px;line-height:36px;color:#9beaff;text-shadow:0 0 12px #00cfff}
+.task #tray:hover,.task #tray:focus-visible{background:#ffffff1a;outline:1px solid #a6edff;border-radius:5px}
+@media(max-width:850px){.desk aside{width:82%;left:4%;top:6%;height:82%}.desk .flow{gap:4px}.desk .flow span{font-size:11px}.task{justify-content:flex-start;padding-left:18px}}
+@media(max-width:550px){.desk aside{width:92%}.desk article{padding:22px}.desk .flow,.desk header span{display:none}.task .apps{gap:12px}}
+</style>
+<div class="desk" aria-hidden="true">
+<svg viewBox="0 0 1280 752" preserveAspectRatio="xMidYMid slice"><defs>
+<linearGradient id="sky" x2=".8" y2=".6"><stop stop-color="#adc6ff"/><stop offset=".45" stop-color="#7c88e7"/><stop offset=".72" stop-color="#363e8d"/><stop offset="1" stop-color="#111834"/></linearGradient>
+<linearGradient id="fold" x1=".75" x2=".9" y2=".7"><stop stop-color="#96bef8"/><stop offset=".3" stop-color="#4264c2"/><stop offset=".84" stop-color="#192854"/><stop offset="1" stop-color="#111b39"/></linearGradient></defs>
+<path fill="url(#sky)" d="M0 400C615 834 981 23 1390 70V770H0Z"/><path fill="url(#fold)" d="M-30 590C850 905 836 10 1390 150V780H-30Z"/><path fill="url(#sky)" d="M-30 626C705 968 975 111 1390 277V780H-30Z"/><path fill="url(#fold)" d="M0 652C798 933 1062 153 1370 364V780H0Z"/></svg>
+<aside><header><b></b>Apuntes de clase　 /　 Arquitectura de software<span>─　 □　 ×</span></header>
+<article><small>CLASE 06　 /　 MICROSERVICIOS</small><h1>Transacciones distribuidas</h1>
+<p>En una tienda en línea, crear un pedido, reservar el inventario y procesar el pago son operaciones de servicios distintos.</p>
+<div class="flow"><span>Crear pedido</span>→<span>Reservar stock</span>→<span>Pago rechazado</span></div>
+<strong>¿Qué ocurre si falla el pago?</strong><p>El patrón Saga coordina los pasos. Si uno falla, cada servicio compensa el trabajo anterior: primero libera el stock y después cancela el pedido.</p>
+<hr><div class="stamp">Ⅱ　 Clase de arquitectura <i></i>42:05　/　1:13:46</div></article></aside></div>
+<div class="task"><div class="apps" aria-hidden="true"><svg width="150" height="24" viewBox="0 0 150 24"><path fill="#4eb7ff" d="M0 2h10v10H0zm11 0h10v10H11zM0 13h10v10H0zm11 0h10v10H11z"/><g fill="none" stroke="#e9f1fb" stroke-width="2"><circle cx="52" cy="10" r="8"/><path d="M58 16l6 6"/></g><path fill="#fabd49" d="M86 3h8l3 3h10v15H86z"/><path fill="#ffe297" d="M86 9h21v12H86z"/><rect x="130" y="2" width="19" height="20" rx="3" fill="#a99cf4"/><path stroke="#62449d" stroke-width="3" d="M135 2v20"/></svg></div><div class="system"><span aria-hidden="true">⌃</span><button type="button" title="Invocar Vega · Ctrl + Mayús + Espacio" aria-label="Invocar Vega" id="tray">✦</button><svg aria-hidden="true" width="42" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 6q8-7 16 0M4 9q5-5 10 0M7 12q2-2 4 0M9 14v1M25 7h3l4-4v12l-4-4h-3zM35 6q3 3 0 6M38 3q6 6 0 12"/></svg><span aria-hidden="true">16:42<br>24/10/2026</span></div></div>
+<section id="vega-widget" aria-label="Asistente Vega">
+  <!--ORB-->
+  <div id="orb-dock">
+    <canvas id="scene" width="848" height="730" aria-hidden="true"></canvas>
+    <button id="orb" title="Pulsa para consultar · Arrastra para mover" type="button" aria-label="Orbe de Vega" aria-expanded="false" aria-controls="query-popover" aria-describedby="orb-help"></button>
+    <span id="orb-help" class="vega-sr">Pulsa para abrir la consulta. Arrastra o usa las flechas para mover el orbe. Pulsa Escape para ocultarlo y Control, Mayús y Espacio para invocarlo.</span>
+  </div>
+  <!--QUERY-->
+  <div id="query-popover" role="region" aria-label="Consulta a Vega" hidden>
+    <div id="query-form" role="group" aria-label="Escribir a Vega">
+      <label class="vega-sr" for="query-input">Pregunta para Vega</label>
+      <input id="query-input" type="text" placeholder="Pregunta sobre la clase…" required autocomplete="off">
+      <button id="query-send" type="button" aria-label="Enviar pregunta">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+      </button>
+    </div>
+    <div id="query-tools" role="group" aria-label="Añadir contexto">
+      <button id="query-crop" class="query-tool" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3v14h14M3 7h14v14"/></svg>
+        Recortar pantalla
+      </button>
+      <button id="query-select-text" class="query-tool" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12M12 4v16m-4 0h8M3 8v8m18-8v8"/></svg>
+        Seleccionar texto
+      </button>
+    </div>
+    <div id="query-context" hidden>
+      <div id="query-context-image" aria-hidden="true"></div>
+      <div id="query-context-copy">
+        <strong id="query-context-label"></strong>
+        <span id="query-context-quote"></span>
+      </div>
+      <button id="query-remove-context" class="query-tool" type="button" aria-label="Quitar contexto adjunto" title="Quitar contexto adjunto">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <span id="query-context-status" class="vega-sr" role="status" aria-atomic="true"></span>
+    <button id="query-example" type="button">¿Qué es el patrón Saga?</button>
+    <dialog id="query-picker" aria-labelledby="query-picker-title" aria-describedby="query-picker-help">
+      <div id="query-crop-area" tabindex="0" role="group" aria-label="Zona de recorte" aria-describedby="query-picker-help" hidden>
+        <div id="query-crop-box" aria-hidden="true"></div>
+      </div>
+      <div id="query-picker-controls">
+        <h2 id="query-picker-title"></h2>
+        <p id="query-picker-help"></p>
+        <textarea id="query-notes" aria-label="Apuntes de clase" rows="7" readonly hidden></textarea>
+        <span id="query-picker-status" class="vega-sr" role="status" aria-atomic="true"></span>
+        <div id="query-picker-actions">
+          <button id="query-attach" class="query-tool" type="button">Adjuntar</button>
+          <button id="query-cancel" class="query-tool" type="button">Cancelar</button>
+        </div>
+      </div>
+    </dialog>
+    <div id="query-answer" role="status" aria-atomic="true"></div>
+  </div>
+  <span id="status" class="vega-sr">Vega en reposo.</span>
+</section>
+<!-- Núcleo aprobado de design/vega-core/01-core.html: mismo dibujo, con lienzo transparente y ciclo del widget. -->
+<script data-vega="core">
+(() => {
+  'use strict';
+  const W = 848, H = 730, X = 426, Y = 366, R = 233;
+  const TAU = Math.PI * 2;
+  const blue = [76, 158, 255], cyan = [40, 226, 255], ice = [175, 247, 255];
+  const lilac = [164, 120, 255], pink = [237, 114, 255];
+  const canvas = document.getElementById('scene');
+  const ctx = canvas.getContext('2d', { alpha: true });
+  if (!ctx) return;
+  const button = document.getElementById('orb');
+  const status = document.getElementById('status');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const widget = document.getElementById('vega-widget');
+  // Supersample the 136px display without rendering a full desktop-sized frame.
+  const scale = Math.min(1, 136 * Math.max(2, devicePixelRatio || 1) / W);
+  canvas.width = Math.round(W * scale);
+  canvas.height = Math.round(H * scale);
+  ctx.scale(scale, scale);
+
+  function layer(width = W, height = H) {
+    const image = document.createElement('canvas');
+    image.width = Math.ceil(width * scale);
+    image.height = Math.ceil(height * scale);
+    const c = image.getContext('2d');
+    c.scale(scale, scale);
+    return { image, c, width, height };
+  }
+  function blit(c, s, x = 0, y = 0) {
+    c.drawImage(s.image, 0, 0, s.width * scale, s.height * scale, x, y, s.width, s.height);
+  }
+  function rgba(rgb, a) { return `rgba(${rgb.join(',')},${a})`; }
+  function mix(a, b, t) { return a.map((n, i) => Math.round(n + (b[i] - n) * t)); }
+  function clamp(n) { return Math.min(1, Math.max(0, n)); }
+  function gauss(n) { return Math.exp(-n * n); }
+  function angleDist(a, b) { return Math.atan2(Math.sin(a - b), Math.cos(a - b)); }
+  let seed = 12091;
+  function rand() { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; }
+  function sphere(c, radius = R) { c.beginPath(); c.arc(X, Y, radius, 0, TAU); }
+
+  function haze(c, x, y, rx, ry, rgb, a, angle = 0) {
+    c.save();
+    c.translate(x, y); c.rotate(angle); c.scale(rx, ry);
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, rgba(rgb, a)); g.addColorStop(.24, rgba(rgb, a * .72));
+    g.addColorStop(.60, rgba(rgb, a * .23)); g.addColorStop(1, rgba(rgb, 0));
+    c.fillStyle = g; c.fillRect(-1, -1, 2, 2);
+    c.restore();
+  }
+
+  const rings = [
+    { rx: 300, ry: 86, angle: -27, color: [56, 252, 240], main: true, phase: .12 },
+    { rx: 296, ry: 97, angle: 0, color: [129, 193, 252], phase: 1.8 },
+    { rx: 305, ry: 78, angle: 40, color: [143, 151, 255], phase: 4.4 }
+  ];
+  function orbit(ring, t, offset = 0) {
+    const a = ring.angle * Math.PI / 180;
+    const u = (ring.rx + offset) * Math.cos(t), v = (ring.ry + offset) * Math.sin(t);
+    const x = u * Math.cos(a) - v * Math.sin(a);
+    const y = u * Math.sin(a) + v * Math.cos(a);
+    // Slight lensing in the view gives the bright track its two reference crossings.
+    return [X + x, Y + y + (ring.main ? Math.sign(v) * 4.45 * gauss(x / 113) : 0)];
+  }
+  function ringArc(c, ring, start, end) {
+    c.beginPath();
+    for (let i = 0; i <= 160; i++) {
+      const [x, y] = orbit(ring, start + (end - start) * i / 160);
+      if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+    }
+  }
+  function paintOrbit(c, ring, front) {
+    const start = front ? 0 : Math.PI, end = start + Math.PI;
+    c.save(); c.globalCompositeOperation = 'screen';
+    if (ring.main) {
+      const light = c.createLinearGradient(124, 503, 720, 229);
+      const values = front ? [.55, .96, 1, .98, .73] : [.48, .58, .25, .75, .68];
+      values.forEach((v, i) => light.addColorStop(i / 4, rgba(mix(ring.color, ice, i / 5), v)));
+      ringArc(c, ring, start, end);
+      c.strokeStyle = light; c.lineCap = 'round';
+      for (const [width, alpha] of [[37,.038],[22,.061],[13,.13],[7,.21],[3.6,.59],[1.2,1]]) {
+        c.lineWidth = width; c.globalAlpha = alpha; c.stroke();
+      }
+      if (front) {
+        c.globalAlpha = .64; c.lineWidth = .55; c.strokeStyle = '#f2ffff';
+        ringArc(c, ring, .4, 2.66); c.stroke();
+      }
+      c.globalAlpha = 1;
+    } else {
+      ringArc(c, ring, start, end);
+      c.strokeStyle = rgba(ring.color, front ? .86 : .74);
+      c.setLineDash([.7, 3.2]); c.lineCap = 'round'; c.lineWidth = .75; c.stroke();
+      c.setLineDash([]);
+    }
+    const count = ring.main ? 2200 : 380;
+    for (let i = 0; i < count; i++) {
+      const t = start + rand() * Math.PI;
+      const drift = (rand() + rand() + rand() - 1.5) * (ring.main ? 25 : 7);
+      const [x, y] = orbit(ring, t, drift);
+      const hot = rand(), size = .36 + hot ** 8 * (ring.main ? .63 : .88);
+      const a = (.24 + .76 * rand() ** 2) * (front ? 1 : .88) * gauss(drift / 18);
+      c.fillStyle = rgba(hot > .86 ? ice : ring.color, a);
+      c.beginPath(); c.ellipse(x, y, size * (hot > .92 ? 1.6 : 1), size, -.38, 0, TAU); c.fill();
+      if (hot > .985 && ring.main) haze(c, x, y, 4.4, 3.4, ice, a * .67);
+    }
+    c.restore();
+  }
+
+  const base = layer(), inside = layer(R * 2, R * 2), face = layer();
+  const b = base.c;
+  haze(b, 254, 211, 165, 104, [15, 123, 194], .115, -.65);
+  haze(b, 580, 531, 150, 99, [93, 52, 200], .13, -.64);
+  b.globalCompositeOperation = 'screen';
+  haze(b, 310, 207, 258, 203, cyan, .27, -.5);
+  haze(b, 546, 463, 226, 238, lilac, .39);
+  haze(b, 424, 524, 260, 171, blue, .32);
+  haze(b, 649, 238, 94, 98, lilac, .35);
+  for (const [x,y,tint] of [[595,154,pink],[260,578,cyan],[659,511,cyan],[130,370,cyan],[194,224,cyan]]) {
+    haze(b,x,y,17,17,tint,.58); haze(b,x,y,6,6,tint,.95); haze(b,x,y,3,3,ice,1);
+  }
+  b.globalCompositeOperation = 'source-over';
+  rings.forEach(ring => paintOrbit(b, ring, false));
+  b.save(); sphere(b); b.clip();
+  b.fillStyle = 'rgba(10,22,55,.62)'; b.fillRect(X - R, Y - R, R * 2, R * 2);
+  b.globalCompositeOperation = 'screen';
+  haze(b, 348, 242, 228, 140, [12, 88, 154], .24, -.35);
+  haze(b, 259, 351, 53, 177, [16, 110, 229], .25, .18);
+  haze(b, 564, 423, 93, 174, [33, 75, 186], .23, .42);
+  haze(b, 480, 554, 182, 91, [78, 64, 226], .24, -.21);
+  haze(b, 385, 393, 135, 135, [13, 61, 133], .20);
+  haze(b, X,Y,236,230,[35,103,212],.54);
+  haze(b, 321,232,187,154,[98,199,251],.58,-.52);
+  haze(b, 562,504,147,97,[196,71,255],.52,-.65);
+  const wall = b.createRadialGradient(X,Y,145,X,Y,R);
+  for (const [stop,alpha] of [[0,0],[.5,.04],[.84,.19],[1,.54]]) wall.addColorStop(stop,rgba([121,162,255],alpha));
+  b.fillStyle=wall; b.fillRect(X-R,Y-R,2*R,2*R);
+  b.restore();
+
+  const nodes = [
+    { x: 552, y: 260, angle: -1.23, ratio: .53, rgb: lilac, salt: .3 },
+    { x: 300, y: 476, angle: -1.18, ratio: .49, rgb: cyan, salt: 3.4 },
+    { x: 506, y: 514, angle: .66, ratio: .53, rgb: lilac, salt: 5.2 }
+  ];
+  // A sparse closed relay between the existing satellites, not a second set of orbits.
+  const relay = [
+    [449, 206, 295, 308],
+    [328, 554, 433, 445],
+    [590, 446, 541, 340]
+  ];
+  function relayPoint(position) {
+    const leg = Math.floor(position), t = position - leg, u = 1 - t;
+    const i = (leg + relay.length) % relay.length;
+    const a = nodes[i], b = nodes[(i + 1) % nodes.length];
+    const [x1, y1, x2, y2] = relay[i];
+    const p = u * u * u, q = 3 * u * u * t, r = 3 * u * t * t, s = t * t * t;
+    return [p * a.x + q * x1 + r * x2 + s * b.x, p * a.y + q * y1 + r * y2 + s * b.y];
+  }
+  function strand(node, t, shift = 0) {
+    const ca = Math.cos(node.angle), sa = Math.sin(node.angle);
+    const major = (node.x - X) * ca + (node.y - Y) * sa;
+    const minor = -(node.x - X) * sa + (node.y - Y) * ca;
+    const a = Math.hypot(major, minor / node.ratio), phase = Math.atan2(minor / node.ratio, major);
+    const bend = Math.sin(t * 2 + node.salt) - Math.sin(node.salt);
+    const twist = Math.sin(t / 2) ** 2;
+    const u = a * Math.cos(t + phase) + twist * (5 * Math.sin(t * 3 + node.salt) + shift * .20);
+    const v = a * node.ratio * Math.sin(t + phase) + (5 + shift * .35) * bend + shift * twist * .64 + shift * .38 * Math.sin(4*t + node.salt);
+    return [X + u * ca - v * sa, Y + u * sa + v * ca];
+  }
+  function strokeStrand(c, n, shift, width, color) {
+    c.beginPath();
+    for (let i = 0; i <= 150; i++) {
+      const [x, y] = strand(n, TAU * i / 150, shift);
+      if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+    }
+    c.strokeStyle = color; c.lineWidth = width; c.stroke();
+  }
+  const atom = inside.c;
+  atom.translate(R - X, R - Y);
+  atom.save(); sphere(atom, R - 3); atom.clip(); atom.globalCompositeOperation = 'screen';
+  for (const n of nodes) {
+    haze(atom, X + (n.x - X) * .64, Y + (n.y - Y) * .64, 142, 41, n.rgb, .13, n.angle);
+    for (let j = -17; j <= 17; j++) {
+      const a = .085 + .14 * gauss(j / 8);
+      strokeStrand(atom, n, j * 2.65, .35 + rand() * .24, rgba(n.rgb, a));
+    }
+    for (const [width, a] of [[14,.038],[7,.085],[3.4,.15],[1.2,.65],[.42,.84]]) {
+      const color = atom.createLinearGradient(2 * X - n.x, 2 * Y - n.y, n.x, n.y);
+      color.addColorStop(0, rgba(n.rgb, a * .21)); color.addColorStop(.54, rgba(n.rgb, a * .54));
+      color.addColorStop(.83, rgba(n.rgb, a)); color.addColorStop(1, rgba(ice, a));
+      strokeStrand(atom, n, 0, width, color);
+    }
+    for (let i = 0; i < 245; i++) {
+      const t = rand() * TAU, shift = (rand() + rand() - 1) * 43;
+      const [x, y] = strand(n, t, shift);
+      const dust = rand();
+      atom.fillStyle = rgba(dust > .89 ? ice : n.rgb, (.08 + .48 * dust ** 4) * (.55 + .45 * Math.cos(t / 2) ** 2));
+      atom.beginPath(); atom.arc(x, y, .21 + dust ** 6 * .68, 0, TAU); atom.fill();
+    }
+  }
+  for (let i = 0; i < 270; i++) {
+    const a = rand() * TAU, r = (R - 13) * Math.sqrt(rand()), hot = rand();
+    atom.fillStyle = rgba(i % 3 ? blue : lilac, .045 + hot ** 4 * .30);
+    atom.fillRect(X + r * Math.cos(a), Y + r * Math.sin(a), .26 + hot ** 6, .28 + hot ** 4);
+  }
+  for (const [tilt, tint] of [[-.31, lilac],[.69, cyan]]) {
+    atom.save(); atom.translate(X,Y); atom.rotate(tilt);
+    for (let j=-12;j<=12;j++) {
+      atom.beginPath(); atom.ellipse(0,0,208+j*.55,103+j*1.1,j*.005,0,TAU);
+      atom.strokeStyle=rgba(tint,j===0 ? .86 : .13); atom.lineWidth=j===0 ? 1.15 : .55; atom.stroke();
+    }
+    atom.restore();
+  }
+  // Bake just the faint filaments. The traveling light is painted over these same curves.
+  atom.beginPath(); atom.moveTo(nodes[0].x, nodes[0].y);
+  relay.forEach(([x1, y1, x2, y2], i) => {
+    const n = nodes[(i + 1) % nodes.length];
+    atom.bezierCurveTo(x1, y1, x2, y2, n.x, n.y);
+  });
+  atom.strokeStyle = rgba(blue, .075); atom.lineWidth = 3; atom.stroke();
+  atom.strokeStyle = rgba(ice, .12); atom.lineWidth = .65; atom.stroke();
+  atom.restore();
+
+  function glassRim(c) {
+    // Bake the angle-dependent Fresnel edge and its soft chromatic caustics once.
+    const size = 518;
+    const shell = layer(size, size), sc = shell.c;
+    const s = shell.image.width, img = sc.createImageData(s, s), data = img.data;
+    for (let y = 0; y < s; y++) {
+      const dy = (y + .5) / scale - size / 2;
+      for (let x = 0; x < s; x++) {
+        const dx = (x + .5) / scale - size / 2;
+        const r = Math.hypot(dx, dy), d = R - r;
+        if (d < -23 || d > 57) continue;
+        const a = Math.atan2(dy, dx);
+        const top = gauss(angleDist(a, -2.35) / .81);
+        const bottom = gauss(angleDist(a, 1.69) / .65);
+        const rose = gauss(angleDist(a, .66) / .51);
+        const right = gauss(angleDist(a, -.03) / .58);
+        const wave = Math.sin(17 * a + .8 * Math.cos(7 * a));
+        const shimmer = .79 + .11 * wave + .1 * Math.cos(29 * a - 1.1);
+        const rim = gauss((d - .7) / 1.58);
+        const inner = gauss((d - 4.3 - wave * .6) / 3.6);
+        const echo = gauss((d - 10.4 - 2 * Math.sin(a * 6)) / 1.45);
+        const roll = d >= 0 ? Math.exp(-d / 18) : 0;
+        const halo = gauss((d + 2.5) / 10);
+        const power = .25 + top * .48 + bottom * .39 + rose * .46 + right * .15;
+        const energy = power * (rim * 1.4 + inner * .58 + halo * .23 + roll * .23 + echo * .29) * shimmer;
+        const gleam = rim * (.24 + .21 * top + .14 * bottom + .12 * rose);
+        const i = (y * s + x) * 4;
+        data[i] = 51 + 12 * top + 43 * bottom + 152 * rose + 46 * right + 136 * gleam;
+        data[i + 1] = 101 + 143 * top + 32 * bottom + 24 * rose + 28 * right + 62 * gleam;
+        data[i + 2] = 241 + 13 * gleam;
+        data[i + 3] = 255 * clamp(energy);
+      }
+    }
+    sc.putImageData(img, 0, 0);
+    blit(c, shell, X - size / 2, Y - size / 2);
+  }
+  const f = face.c;
+  f.globalCompositeOperation = 'screen';
+  glassRim(f);
+  f.save(); sphere(f); f.clip();
+  function reflection(c, anchor, color, outline, blur = 0) {
+    const g = c.createLinearGradient(...anchor);
+    for (const [p, rgb, a] of color) g.addColorStop(p, rgba(rgb, a));
+    c.save(); c.filter = blur ? `blur(${blur}px)` : 'none';
+    c.fillStyle = g; c.fill(new Path2D(outline)); c.restore();
+  }
+  reflection(f, [228, 237, 351, 329], [[0,ice,.07],[.23,ice,.42],[.46,cyan,.24],[.68,blue,.12],[1,blue,0]],
+    'M213 376 C207 306 245 240 301 206 C357 171 415 173 471 193 C408 186 367 202 322 237 C267 278 240 314 213 376 Z', 3.1);
+  reflection(f, [250, 229, 342, 296], [[0,cyan,.03],[.24,ice,.40],[.53,ice,.25],[.8,cyan,.04],[1,cyan,0]],
+    'M216 360 C224 301 251 257 298 221 C334 193 391 172 460 190 C395 187 347 207 309 236 C258 273 232 315 216 360 Z');
+  reflection(f, [249, 217, 386, 336], [[0,cyan,.06],[.30,ice,.45],[.50,blue,.15],[.81,blue,.035],[1,cyan,0]],
+    'M223 349 C243 302 277 262 326 236 C385 203 444 196 489 211 C418 208 364 235 321 265 C278 295 255 322 231 372 C227 367 225 357 223 349 Z', 1.6);
+  reflection(f, [221, 280, 433, 213], [[0,ice,0],[.28,ice,.34],[.51,ice,.36],[.81,cyan,.08],[1,ice,0]],
+    'M218 355 C235 294 271 251 324 223 C371 198 411 192 451 199 C404 196 369 207 325 229 C270 258 238 301 218 355 Z', .65);
+  reflection(f, [236, 323, 394, 225], [[0,blue,0],[.24,ice,.24],[.52,cyan,.16],[1,blue,0]],
+    'M233 359 C251 310 289 274 337 251 C364 239 399 229 427 229 C383 242 361 252 334 269 C283 298 256 329 233 359 Z', .8);
+  reflection(f, [382, 584, 621, 506], [[0,blue,0],[.24,lilac,.23],[.55,ice,.15],[.83,pink,.41],[1,pink,0]],
+    'M291 550 C356 582 430 591 504 566 C560 548 601 520 629 478 C604 528 556 565 503 584 C434 608 350 593 291 550 Z', 2.6);
+  reflection(f, [557, 547, 646, 403], [[0,lilac,0],[.24,pink,.35],[.48,pink,.38],[.79,lilac,.1],[1,blue,0]],
+    'M544 559 C596 525 626 481 640 436 C652 399 650 371 651 355 C664 427 634 507 564 558 Z', 2.4);
+  reflection(f, [276,165,406,339], [[0,ice,.13],[.24,ice,.5],[.45,ice,.22],[1,blue,0]],
+    'M207 395 C201 289 283 159 376 162 C436 162 481 217 493 281 C425 254 276 316 207 395Z');
+  reflection(f,[469,459,542,575],[[0,pink,0],[.56,pink,.23],[.92,ice,.37],[1,lilac,.1]],
+    'M312 513 Q564 575 628 392 C616 520 520 634 312 513Z');
+  haze(f, 310,222,97,65,ice,.54,-.54);
+  haze(f, 310, 222, 42, 17, ice, .55, -.60);
+  haze(f, 310, 222, 24, 7, [237, 255, 255], .82, -.58);
+  haze(f, 311, 221.5, 11, 2.8, [255, 255, 255], 1, -.58);
+  haze(f, 625, 488, 27, 8, pink, .43, -.96);
+  f.restore();
+  rings.forEach(ring => paintOrbit(f, ring, true));
+  f.globalCompositeOperation = 'source-over';
+
+  function flare(xLen, yLen, tint, corona) {
+    const size = Math.ceil(Math.max(corona, xLen, yLen) * 2 + 4);
+    const sprite = layer(size, size), c = sprite.c, h = size / 2;
+    c.globalCompositeOperation = 'screen';
+    haze(c, h, h, corona, corona, tint, .47);
+    haze(c, h, h, corona * .48, corona * .48, tint, .72);
+    haze(c, h, h, corona * .18, corona * .18, ice, .88);
+    if (xLen > 40) {
+      haze(c,h,h,56,56,ice,.58); haze(c,h,h,31,31,ice,1);
+      haze(c,h,h,19,19,[255,255,255],1);
+      haze(c,h,h,105,6,ice,.69); haze(c,h,h,5,90,ice,.69);
+      for (const angle of [-.785,.785]) haze(c,h,h,66,5,ice,.58,angle);
+    }
+    function ray(len, width, angle, alpha) {
+      c.save(); c.translate(h, h); c.rotate(angle);
+      const g = c.createLinearGradient(0, 0, len, 0);
+      g.addColorStop(0, rgba([255, 255, 255], alpha)); g.addColorStop(.10, rgba(ice, alpha * .86));
+      g.addColorStop(.37, rgba(tint, alpha * .53)); g.addColorStop(.76, rgba(tint, alpha * .19));
+      g.addColorStop(1, rgba(tint, 0));
+      c.fillStyle = g; c.beginPath(); c.moveTo(0, -width);
+      c.quadraticCurveTo(len * .18, -.35, len, 0);
+      c.quadraticCurveTo(len * .18, .35, 0, width); c.fill(); c.restore();
+    }
+    if (xLen > 40) {
+      haze(c, h, h, xLen * .68, 3.7, tint, .42);
+      haze(c, h, h, 3.4, yLen * .62, tint, .36);
+    }
+    for (let i = 0; i < 8; i++) {
+      const main = i % 2 === 0;
+      ray(main ? (i % 4 === 0 ? xLen : yLen) : xLen * .55, xLen > 40 ? (main ? 11 : 6) : (main ? 2 : 1), i * Math.PI / 4, main ? .97 : .77);
+    }
+    haze(c, h, h, corona * .075, corona * .075, [255, 255, 255], 1);
+    haze(c, h, h, 2.2, 2.2, [255, 255, 255], 1);
+    return sprite;
+  }
+  const modes = [
+    { label: 'Vega en reposo.', rgb: [29, 200, 255], strength: .93, rate: .48, activity: .12 },
+    { label: 'Vega está escuchando. Simulación.', rgb: [46, 255, 229], strength: 1.14, rate: .84, activity: .38 },
+    { label: 'Vega está pensando. Simulación.', rgb: [118, 112, 255], strength: 1.05, rate: 1.35, activity: 1 },
+    { label: 'Vega está respondiendo. Simulación.', rgb: [227, 112, 255], strength: 1.23, rate: 1.08, activity: .55 }
+  ];
+  modes.forEach(m => { m.sprite = flare(105, 90, m.rgb, 86); });
+  const satellites = nodes.map((n, i) => flare(i === 0 ? 34 : 24, i === 0 ? 28 : 23, n.rgb, i === 0 ? 37 : 29));
+  const spark = flare(7, 6, ice, 9);
+  const trails = modes.map(m => {
+    const s = layer(232, 232), c = s.c;
+    const count = 3 + modes.indexOf(m);
+    for (let i = 0; i < count; i++) {
+      c.save(); c.translate(116, 116); c.rotate(-.43 + i * .46);
+      c.scale(1, .62 + i * .044);
+      const radius = 62 + i * 8;
+      c.beginPath(); c.arc(0, 0, radius, .7 + i, 2.9 + i);
+      c.strokeStyle = rgba(m.rgb, .22 - i * .022); c.lineWidth = 1; c.stroke();
+      c.restore();
+    }
+    return s;
+  });
+
+  let mode = 0, time = 0, phase = 0, breath = 0, relayPhase = 0;
+  const weights = [1, 0, 0, 0];
+  let activity = modes[0].activity;
+  const relayGlow = rgba(cyan, .35), relayEcho = rgba(lilac, .35), relayCore = rgba(ice, .8);
+  let px = 0, py = 0, tx = 0, ty = 0, last = null, frame = 0;
+  function place(s, x, y, alpha = 1, zoom = 1) {
+    const w = s.width * zoom, h = s.height * zoom;
+    ctx.globalAlpha = clamp(alpha);
+    ctx.drawImage(s.image, 0, 0, s.width * scale, s.height * scale, x - w / 2, y - h / 2, w, h);
+  }
+  function drawImpulse(head, power, length, tint) {
+    if (power < .02) return;
+    const [x, y] = relayPoint(head);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // Overlapping strokes keep the tail tapered and connected through each handoff.
+    for (let band = 0; band < 3; band++) {
+      ctx.beginPath(); ctx.moveTo(x, y);
+      for (let step = 1; step <= 6; step++) {
+        const [sx, sy] = relayPoint(head - length * (1 - band * .31) * step / 6);
+        ctx.lineTo(sx, sy);
+      }
+      ctx.globalAlpha = power * (.35 + band * .23);
+      ctx.strokeStyle = band === 2 ? relayCore : tint;
+      ctx.lineWidth = band === 0 ? 2 : band === 1 ? 4.8 : 1.15;
+      ctx.stroke();
+    }
+    place(spark, x, y, power, .74 + power * .55);
+  }
+  function draw(still) {
+    const now = still ? 0 : time;
+    const weight = i => still ? Number(i === mode) : weights[i];
+    const pulse = still ? 1 : 1 + .075 * Math.sin(breath) + weight(3) * .07 * Math.sin(now * 12);
+    const x = X + (still ? 0 : px), y = Y + (still ? 0 : py);
+    ctx.clearRect(0, 0, W + 1 / scale, H + 1 / scale);
+    blit(ctx, base);
+    ctx.save(); sphere(ctx, R - 2); ctx.clip();
+    // Only the inner filaments drift; the glass and outer tracks keep their silhouette.
+    const tilt = still ? 0 : .034 * Math.sin(phase * 1.35) + px * .0035;
+    ctx.save();
+    ctx.translate(X + (x - X) * .64, Y + (y - Y) * .64);
+    ctx.rotate(tilt);
+    ctx.translate(-X, -Y);
+    blit(ctx, inside, X - R, Y - R);
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 1; i < modes.length; i++) {
+      if (weight(i) > .003) place(trails[i], x, y, .72 * weight(i), .95 + .05 * pulse);
+    }
+    const echo = relayPhase - .62;
+    const power = .20 + .75 * activity, echoPower = .58 * activity ** 2;
+    if (!still) {
+      drawImpulse(echo, echoPower, .09 + .12 * activity, relayEcho);
+      drawImpulse(relayPhase, power, .12 + .16 * activity, relayGlow);
+    }
+    const glint = still ? 1 : .91 + .09 * Math.sin(now * 2.1);
+    nodes.forEach((n, i) => {
+      const arrival = still ? 0 : power * gauss(angleDist(relayPhase * TAU / nodes.length, i * TAU / nodes.length) / .16);
+      place(satellites[i], n.x, n.y, glint, 1.18 + .12 * Math.sin(now * 2 + i) + .17 * arrival);
+    });
+    ctx.restore();
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < modes.length; i++) {
+      if (weight(i) > .003) place(modes[i].sprite, x, y, weight(i), pulse * modes[i].strength);
+    }
+    ctx.restore();
+    ctx.save(); ctx.globalCompositeOperation = 'screen'; blit(ctx, face); ctx.restore();
+    ctx.save(); ctx.globalCompositeOperation = 'screen';
+    rings.forEach((ring, i) => {
+      const t = (ring.phase + (still ? 0 : phase) * (.44 - i * .12)) % TAU;
+      const [sx, sy] = orbit(ring, t);
+      const behind = t > Math.PI && Math.hypot(sx - X, sy - Y) < R;
+      place(spark, sx, sy, behind ? .16 : .98, i ? 1.32 : 1.62);
+    });
+    ctx.restore();
+  }
+  function loop(ms) {
+    frame = 0;
+    if (document.hidden || widget.hidden || reduce.matches) return;
+    const seconds = last === null ? 0 : Math.min(50, ms - last) / 1000;
+    last = ms;
+    time += seconds;
+    const blend = 1 - Math.exp(-seconds * 10);
+    let speed = 0;
+    activity = 0;
+    for (let i = 0; i < modes.length; i++) {
+      weights[i] += (Number(i === mode) - weights[i]) * blend;
+      speed += weights[i] * modes[i].rate;
+      activity += weights[i] * modes[i].activity;
+    }
+    phase += seconds * speed;
+    breath += seconds * (2 + 2 * speed);
+    relayPhase = (relayPhase + seconds * (.44 + .90 * activity)) % relay.length;
+    const ease = 1 - Math.exp(-seconds / .135);
+    px += (tx - px) * ease; py += (ty - py) * ease;
+    draw(false);
+    frame = requestAnimationFrame(loop);
+  }
+  function refresh() {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0; last = null;
+    if (document.hidden || widget.hidden) return;
+    if (reduce.matches) draw(true);
+    else frame = requestAnimationFrame(loop);
+  }
+  button.addEventListener('pointermove', e => {
+    if (reduce.matches || e.buttons || e.pointerType === 'touch') return;
+    const rect = button.getBoundingClientRect();
+    tx = ((e.clientX - rect.left) / rect.width - .5) * 20;
+    ty = ((e.clientY - rect.top) / rect.height - .5) * 20;
+  });
+  function centerPointer() { tx = 0; ty = 0; }
+  button.addEventListener('pointerleave', centerPointer);
+  button.addEventListener('pointercancel', centerPointer);
+  widget.addEventListener('vega:mode', ({ detail }) => {
+    mode = detail;
+    status.textContent = [
+      'Vega en reposo.', 'Consulta de texto lista. No se usa el micrófono.',
+      modes[2].label, modes[3].label
+    ][mode];
+    if (reduce.matches && !document.hidden && !widget.hidden) draw(true);
+  });
+  widget.addEventListener('vega:visibility', refresh);
+  reduce.addEventListener('change', () => {
+    centerPointer(); px = 0; py = 0;
+    weights.forEach((_, i) => { weights[i] = Number(i === mode); });
+    refresh();
+  });
+  document.addEventListener('visibilitychange', refresh);
+  refresh();
+  widget.classList.add('is-rendered');
+})();
+</script>
+<script data-vega="widget">
+(() => {
+  'use strict';
+  const widget = document.getElementById('vega-widget');
+  const dock = document.getElementById('orb-dock');
+  const orb = document.getElementById('orb');
+  const panel = document.getElementById('query-popover');
+  const input = document.getElementById('query-input');
+  const example = document.getElementById('query-example');
+  const answer = document.getElementById('query-answer');
+  const tray = document.getElementById('tray');
+  const desk = document.querySelector('.desk');
+  const picker = document.getElementById('query-picker');
+  const pickerHelp = document.getElementById('query-picker-help');
+  const pickerStatus = document.getElementById('query-picker-status');
+  const cropArea = document.getElementById('query-crop-area');
+  const cropBox = document.getElementById('query-crop-box');
+  const notes = document.getElementById('query-notes');
+  const preview = document.getElementById('query-context');
+  const previewImage = document.getElementById('query-context-image');
+  const previewLabel = document.getElementById('query-context-label');
+  const previewQuote = document.getElementById('query-context-quote');
+  const contextStatus = document.getElementById('query-context-status');
+  const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  let position = null, pointer = null, suppressClick = false, responseTimer = 0;
+  let queryMode = 1, context = null, pickerTrigger, crop, cropPointer;
+
+  function setMode(mode) {
+    widget.dataset.mode = ['idle', 'ready', 'thinking', 'answering'][mode];
+    widget.dispatchEvent(new CustomEvent('vega:mode', { detail: mode }));
+  }
+
+  function clamp(n, min, max) {
+    return Math.max(min, Math.min(n, max));
+  }
+
+  function placePanel() {
+    if (panel.hidden || widget.hidden) return;
+    const edge = parseFloat(getComputedStyle(widget).getPropertyValue('--edge'));
+    const bounds = widget.getBoundingClientRect();
+    const ball = orb.getBoundingClientRect();
+    const width = panel.offsetWidth;
+    const gap = 20;
+    const left = ball.left - bounds.left, right = ball.right - bounds.left;
+    const top = ball.top - bounds.top, bottom = ball.bottom - bounds.top;
+    const sides = [left - edge - gap, bounds.width - edge - right - gap];
+    const above = top - edge - gap, below = bounds.height - edge - bottom - gap;
+    const useLeft = sides[0] >= sides[1];
+    const useAbove = above >= below;
+    const beside = Math.max(...sides) >= width;
+    const flat = !beside && bounds.height - edge * 2 < 170;
+    const available = beside || flat ? bounds.height - edge * 2 : Math.max(above, below);
+    panel.style.setProperty('--panel-height', Math.max(0, available) + 'px');
+    const height = panel.offsetHeight;
+    const x = beside ? (useLeft ? left - gap - width : right + gap) : (left + right) / 2 - width / 2;
+    const y = beside ? (top + bottom) / 2 - height / 2 : (useAbove ? top - gap - height : bottom + gap);
+    panel.style.setProperty('--panel-x', clamp(x, edge, bounds.width - width - edge) + 'px');
+    panel.style.setProperty('--panel-y', clamp(y, edge, bounds.height - height - edge) + 'px');
+    panel.style.setProperty('--panel-origin', beside ? (useLeft ? 'right center' : 'left center') : (useAbove ? 'center bottom' : 'center top'));
+  }
+
+  function moveOrb(x, y) {
+    position = [
+      clamp(x, 0, widget.clientWidth - dock.offsetWidth),
+      clamp(y, 0, widget.clientHeight - dock.offsetHeight)
+    ];
+    dock.style.inset = position[1] + 'px auto auto ' + position[0] + 'px';
+    placePanel();
+  }
+
+  function layout() {
+    if (widget.hidden) return;
+    if (position) moveOrb(...position);
+    else placePanel();
+  }
+
+  function toggleQuery(open) {
+    panel.hidden = !open;
+    orb.setAttribute('aria-expanded', String(open));
+    setMode(open ? queryMode : 0);
+    if (open) {
+      placePanel();
+      input.focus({ preventScroll: true });
+    } else {
+      orb.focus({ preventScroll: true });
+    }
+  }
+
+  function syncTray() {
+    if (!tray) return;
+    tray.setAttribute('aria-controls', widget.id);
+    tray.setAttribute('aria-pressed', String(!widget.hidden));
+  }
+
+  function invoke() {
+    if (!widget.hidden) return;
+    widget.hidden = false;
+    layout();
+    syncTray();
+    widget.dispatchEvent(new Event('vega:visibility'));
+    orb.focus({ preventScroll: true });
+  }
+
+  function hide() {
+    if (widget.hidden) return;
+    const returnFocus = widget.contains(document.activeElement);
+    if (pointer) finishPointer({ pointerId: pointer.id });
+    panel.hidden = true;
+    orb.setAttribute('aria-expanded', 'false');
+    setMode(0);
+    widget.hidden = true;
+    syncTray();
+    widget.dispatchEvent(new Event('vega:visibility'));
+    if (returnFocus && tray) tray.focus({ preventScroll: true });
+  }
+
+  orb.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0 || pointer) return;
+    suppressClick = false;
+    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, left: dock.offsetLeft, top: dock.offsetTop, moved: false };
+    orb.setPointerCapture(event.pointerId);
+  });
+  orb.addEventListener('pointermove', event => {
+    if (!pointer || pointer.id !== event.pointerId) return;
+    const dx = event.clientX - pointer.x, dy = event.clientY - pointer.y;
+    if (!pointer.moved && Math.hypot(dx, dy) < 5) return;
+    pointer.moved = true;
+    widget.dataset.dragging = '';
+    moveOrb(pointer.left + dx, pointer.top + dy);
+  });
+  function finishPointer(event) {
+    if (!pointer || pointer.id !== event.pointerId) return;
+    suppressClick = pointer.moved;
+    pointer = null;
+    delete widget.dataset.dragging;
+    if (orb.hasPointerCapture(event.pointerId)) orb.releasePointerCapture(event.pointerId);
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) orb.addEventListener(type, finishPointer);
+  orb.addEventListener('click', event => {
+    if (suppressClick && event.detail !== 0) { suppressClick = false; return; }
+    toggleQuery(panel.hidden);
+  });
+  orb.addEventListener('keydown', event => {
+    if (!Object.hasOwn(arrows, event.key)) return;
+    event.preventDefault();
+    const [dx, dy] = arrows[event.key], step = event.shiftKey ? 40 : 12;
+    moveOrb(dock.offsetLeft + dx * step, dock.offsetTop + dy * step);
+  });
+
+  function showAnswer(text, source) {
+    const message = document.createElement('p');
+    message.textContent = text;
+    if (source) {
+      const citation = document.createElement('p');
+      citation.className = 'vega-source';
+      citation.textContent = source;
+      answer.replaceChildren(citation, message);
+    } else {
+      message.className = 'vega-progress';
+      answer.replaceChildren(message);
+    }
+    placePanel();
+  }
+
+  function setContext(next) {
+    context = next;
+    preview.hidden = !next;
+    previewImage.replaceChildren();
+    if (next) {
+      previewLabel.textContent = next.kind === 'crop' ? 'Recorte simulado' : 'Texto de los apuntes';
+      previewQuote.textContent = next.quote || [Math.round(next.width), Math.round(next.height)].join(' × ') + ' px';
+      previewImage.hidden = next.kind !== 'crop';
+      if (next.kind === 'crop') {
+        const scale = Math.min(1, 96 / next.width, 52 / next.height);
+        const clone = desk.cloneNode(true);
+        clone.inert = true;
+        // Keep the preview's SVG paint servers separate from the desktop's.
+        for (const gradient of clone.querySelectorAll('[id]')) {
+          const id = gradient.id;
+          gradient.id = 'query-preview-' + id;
+          clone.querySelectorAll('[fill="url(#' + id + ')"]').forEach(path => path.setAttribute('fill', 'url(#' + gradient.id + ')'));
+        }
+        Object.assign(clone.style, {
+          inset: 'auto', left: (-next.x * scale) + 'px', top: (-next.y * scale) + 'px',
+          width: next.deskWidth + 'px', height: next.deskHeight + 'px', transform: 'scale(' + scale + ')'
+        });
+        previewImage.style.width = (next.width * scale) + 'px';
+        previewImage.style.height = (next.height * scale) + 'px';
+        previewImage.append(clone);
+      }
+    }
+    contextStatus.textContent = '';
+    if (next) contextStatus.textContent = previewLabel.textContent + ' adjunto.';
+    else contextStatus.textContent = 'Contexto quitado.';
+    placePanel();
+  }
+
+  function paintCrop() {
+    Object.assign(cropBox.style, {
+      left: crop.x + 'px', top: crop.y + 'px', width: crop.width + 'px', height: crop.height + 'px'
+    });
+  }
+
+  function resetCrop() {
+    const { clientWidth: width, clientHeight: height } = cropArea;
+    crop = { x: width / 4, y: height / 4, width: width / 2, height: height / 2 };
+    paintCrop();
+  }
+
+  function openPicker(kind, trigger) {
+    pickerTrigger = trigger;
+    picker.dataset.tool = kind;
+    const isCrop = kind === 'crop';
+    cropArea.hidden = !isCrop;
+    notes.hidden = isCrop;
+    document.getElementById('query-picker-title').textContent = isCrop ? 'Recorta el escritorio simulado' : 'Selecciona en los apuntes';
+    pickerHelp.textContent = isCrop
+      ? 'Arrastra para recortar. Con el teclado, usa las flechas para mover el marco, Mayús + flechas para ajustar el tamaño y Enter para adjuntar. Esc cancela.'
+      : 'Marca un fragmento con el ratón o con Mayús + flechas. Luego pulsa Adjuntar. Esc cancela.';
+    pickerStatus.textContent = '';
+    pickerStatus.classList.add('vega-sr');
+    if (!isCrop) {
+      notes.value = Array.from(desk.querySelectorAll('article :is(h1, p, strong)'), node => node.textContent).join('\n\n');
+      notes.setSelectionRange(0, 0);
+      notes.scrollTop = 0;
+    }
+    picker.showModal();
+    if (isCrop) resetCrop();
+    (isCrop ? cropArea : notes).focus({ preventScroll: true });
+  }
+
+  function closePicker(next) {
+    const pointerId = cropPointer?.id;
+    cropPointer = null;
+    if (pointerId !== undefined && cropArea.hasPointerCapture(pointerId)) cropArea.releasePointerCapture(pointerId);
+    picker.close();
+    if (next) setContext(next);
+    (next ? input : pickerTrigger).focus({ preventScroll: true });
+  }
+
+  function attachContext() {
+    if (picker.dataset.tool === 'text') {
+      const quote = notes.value.slice(notes.selectionStart, notes.selectionEnd).trim();
+      if (!quote) {
+        notes.focus({ preventScroll: true });
+        pickerStatus.classList.remove('vega-sr');
+        pickerStatus.textContent = 'Selecciona primero un fragmento de los apuntes.';
+        return;
+      }
+      closePicker({ kind: 'text', quote });
+    } else {
+      const sagaNote = desk.querySelector('article strong + p').getBoundingClientRect();
+      const bounds = desk.getBoundingClientRect();
+      const includesSaga = crop.x + bounds.left < sagaNote.right && crop.x + bounds.left + crop.width > sagaNote.left
+        && crop.y + bounds.top < Math.min(sagaNote.bottom, desk.querySelector('aside').getBoundingClientRect().bottom)
+        && crop.y + bounds.top + crop.height > sagaNote.top;
+      closePicker({ kind: 'crop', ...crop, deskWidth: bounds.width, deskHeight: bounds.height, includesSaga });
+    }
+  }
+
+  document.getElementById('query-crop').addEventListener('click', event => openPicker('crop', event.currentTarget));
+  document.getElementById('query-select-text').addEventListener('click', event => openPicker('text', event.currentTarget));
+  notes.addEventListener('select', () => {
+    if (notes.selectionStart !== notes.selectionEnd) {
+      pickerStatus.textContent = '';
+      pickerStatus.classList.add('vega-sr');
+    }
+  });
+  document.getElementById('query-attach').addEventListener('click', attachContext);
+  document.getElementById('query-cancel').addEventListener('click', () => closePicker());
+  document.getElementById('query-remove-context').addEventListener('click', () => {
+    setContext(null);
+    input.focus({ preventScroll: true });
+  });
+  picker.addEventListener('cancel', event => {
+    event.preventDefault();
+    closePicker();
+  });
+  picker.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closePicker();
+  });
+
+  function cropPoint(event) {
+    const bounds = cropArea.getBoundingClientRect();
+    return [clamp(event.clientX - bounds.left, 0, bounds.width), clamp(event.clientY - bounds.top, 0, bounds.height)];
+  }
+
+  cropArea.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0 || cropPointer) return;
+    const [x, y] = cropPoint(event);
+    cropPointer = { id: event.pointerId, x, y };
+    cropArea.setPointerCapture(event.pointerId);
+  });
+  function dragCrop(event) {
+    const [x, y] = cropPoint(event);
+    crop = { x: Math.min(x, cropPointer.x), y: Math.min(y, cropPointer.y), width: Math.abs(x - cropPointer.x), height: Math.abs(y - cropPointer.y) };
+    paintCrop();
+  }
+  cropArea.addEventListener('pointermove', event => {
+    if (cropPointer?.id === event.pointerId) dragCrop(event);
+  });
+  cropArea.addEventListener('pointerup', event => {
+    if (cropPointer?.id !== event.pointerId) return;
+    dragCrop(event);
+    cropPointer = null;
+    if (crop.width >= 8 && crop.height >= 8) attachContext();
+    else resetCrop();
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) cropArea.addEventListener(type, event => {
+    if (cropPointer?.id !== event.pointerId) return;
+    cropPointer = null;
+    resetCrop();
+  });
+  cropArea.addEventListener('keydown', event => {
+    if (cropPointer) return;
+    if (event.key === 'Enter') { event.preventDefault(); attachContext(); return; }
+    if (!Object.hasOwn(arrows, event.key)) return;
+    event.preventDefault();
+    const [dx, dy] = arrows[event.key];
+    const { clientWidth: width, clientHeight: height } = cropArea;
+    const step = 12;
+    if (event.shiftKey) {
+      crop.width = clamp(crop.width + dx * step, 8, width - crop.x);
+      crop.height = clamp(crop.height + dy * step, 8, height - crop.y);
+    } else {
+      crop.x = clamp(crop.x + dx * step, 0, width - crop.width);
+      crop.y = clamp(crop.y + dy * step, 0, height - crop.height);
+    }
+    paintCrop();
+    pickerStatus.textContent = 'Marco de ' + Math.round(crop.width) + ' por ' + Math.round(crop.height)
+      + ' píxeles, a ' + Math.round(crop.x) + ' de la izquierda y ' + Math.round(crop.y) + ' del borde superior.';
+  });
+
+  function submitQuery() {
+    const query = input.value.trim();
+    if (!query) { input.focus(); return; }
+    const attachment = context;
+    clearTimeout(responseTimer);
+    queryMode = 2;
+    setMode(queryMode);
+    showAnswer(attachment ? 'Consultando el contexto adjunto…' : 'Buscando en la clase…');
+    responseTimer = setTimeout(() => {
+      queryMode = 3;
+      if (!panel.hidden && !widget.hidden) setMode(queryMode);
+      if (attachment) {
+        const aboutSaga = /\bsaga\b/i.test(query) || (attachment.kind === 'crop' ? attachment.includesSaga : /\b(saga|compensa|pago|stock)\b/i.test(attachment.quote));
+        const source = attachment.kind === 'crop' ? 'Recorte del escritorio' : 'Texto de los apuntes';
+        if (aboutSaga) {
+          showAnswer('En el ejemplo de la clase, si falla el pago, Saga coordina las compensaciones: primero libera el stock y luego cancela el pedido.', source + ' · Respuesta simulada');
+        } else if (attachment.kind === 'text') {
+          const quote = attachment.quote.length > 100 ? attachment.quote.slice(0, 100).trimEnd() + '…' : attachment.quote;
+          showAnswer('La consulta incluye «' + quote + '». Esta demo solo responde sobre el patrón Saga.', source + ' · Respuesta simulada');
+        } else {
+          showAnswer('El recorte se adjuntó a tu pregunta. Esta demo no analiza imágenes y solo responde sobre el patrón Saga.', source + ' · Respuesta simulada');
+        }
+      } else if (/\bsaga\b/i.test(query)) {
+        showAnswer('Una saga divide una operación distribuida en pasos locales. Si uno falla, se ejecutan acciones de compensación para deshacer el efecto de los pasos anteriores.', 'Clase · 42:05 · Respuesta simulada');
+      } else {
+        showAnswer('Esta demo solo tiene una respuesta de ejemplo. Prueba «¿Qué es el patrón Saga?».');
+      }
+    }, 420);
+  }
+  document.getElementById('query-send').addEventListener('click', submitQuery);
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) submitQuery();
+  });
+  example.addEventListener('click', () => {
+    input.value = example.textContent;
+    input.focus({ preventScroll: true });
+    submitQuery();
+  });
+  tray?.addEventListener('click', invoke);
+  document.addEventListener('keydown', event => {
+    if (picker.open) return;
+    if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.code === 'Space') {
+      event.preventDefault();
+      invoke();
+    } else if (event.key === 'Escape' && !widget.hidden) {
+      event.preventDefault();
+      hide();
+    }
+  });
+  window.addEventListener('resize', () => {
+    layout();
+    if (picker.open && picker.dataset.tool === 'crop') {
+      if (cropPointer && cropArea.hasPointerCapture(cropPointer.id)) cropArea.releasePointerCapture(cropPointer.id);
+      cropPointer = null;
+      resetCrop();
+    }
+  });
+  setMode(0);
+  syncTray();
+})();
+</script>
+</body>
+</html>

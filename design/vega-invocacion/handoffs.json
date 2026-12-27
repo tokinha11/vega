@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-luz.html",
+  "handoffs": {
+    "01-luz.html": {
+      "status": "implemented",
+      "queued": false,
+      "sentAt": "2026-12-26T11:09:18.624Z",
+      "startedAt": null,
+      "implementedAt": "2026-12-26T11:33:56.063Z",
+      "note": "Implementado en WPF. Vega.exe se abre con el orbe móvil abajo a la derecha. Panel plegable y OCR local con revisión. Sin servidor web. Pruebas sintéticas y comprobación visual en Windows; no se capturó el escritorio real."
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "title": "Vega · Widget y configuración",
+  "brief": "Compara dos formas de invocar Vega en la esquina inferior izquierda. Arrastra el widget, ocúltalo y vuelve a invocarlo para comprobar la posición. La tercera vista permite probar la configuración. Las interacciones se simulan sin acceder a tus datos.",
+  "artboards": [
+    {"file":"01-orbita.html","title":"Órbita · Consulta directa","tradeoff":"El campo de texto y la actividad de Vega quedan a la vista. Ocupa más ancho durante la clase.","width":1280,"height":800},
+    {"file":"02-estrella.html","title":"Estrella · Orbe independiente","tradeoff":"El orbe deja más escritorio libre. Para escribir hay que desplegar el panel con un clic.","width":1280,"height":800},
+    {"file":"03-configuracion.html","title":"Configuración · Widget y apariencia","tradeoff":"La vista previa permite comparar los estados antes de guardar. El resto de los ajustes se distribuye en secciones.","width":1280,"height":800}
+  ]
+}

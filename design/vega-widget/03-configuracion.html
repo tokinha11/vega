@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vega · Configuración</title>
+<style>
+:root {
+  color-scheme: dark;
+  --void: #080C18; --navy: #0D152D; --cyan: #00F2FF;
+  --violet: #883DFF; --blue: #1A66FF; --white: #FFFFFF;
+  --muted: rgb(255 255 255 / .71); --line: rgb(255 255 255 / .13);
+  font: 14px/1.5 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  color: var(--white); background: var(--void);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 28px;
+  background: radial-gradient(ellipse at 87% 90%, rgb(26 102 255 / .56), transparent 49%),
+    radial-gradient(ellipse at 4% 7%, rgb(26 102 255 / .5), transparent 48%),
+    linear-gradient(140deg, var(--navy), var(--void) 54%, var(--navy));
+}
+button, input, select, textarea { font: inherit; }
+button { color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--cyan); outline-offset: 3px;
+}
+a, button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+h1, h2, h3, p { margin: 0; }
+.symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
+.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
+.window {
+  width: min(1120px, 100%); min-height: 700px; display: grid;
+  grid-template: auto 1fr / 226px minmax(0, 1fr);
+  border: 1px solid rgb(255 255 255 / .23); border-radius: 14px; overflow: hidden;
+  background: linear-gradient(145deg, rgb(13 21 45 / .95), rgb(8 12 24 / .96));
+  box-shadow: 0 32px 100px rgb(8 12 24 / .8), 0 2px 6px rgb(8 12 24 / .65);
+}
+.titlebar {
+  grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
+  min-height: 39px; padding-left: 16px; border-bottom: 1px solid var(--line);
+  background: rgb(255 255 255 / .025); font-size: .86rem; color: var(--muted);
+}
+.titlebar > span { display: flex; align-items: center; gap: 9px; }
+.titlebar > span .icon { width: 14px; color: var(--cyan); }
+.chrome { display: flex; align-items: stretch; align-self: stretch; color: var(--muted); }
+.chrome svg { width: 45px; height: 38px; padding: 13px 16px; fill: none; stroke: currentColor; }
+.sidebar {
+  min-width: 0; padding: 30px 14px 20px; display: flex; flex-direction: column;
+  border-right: 1px solid var(--line); background: rgb(255 255 255 / .021);
+}
+.brand { display: block; width: 115px; height: 28px; margin: 0 12px 32px; }
+.rail-label, .eyebrow, legend { font-size: .75rem; font-weight: 650; letter-spacing: .15em; text-transform: uppercase; }
+.rail-label { color: var(--muted); padding: 0 12px; margin-bottom: 10px; }
+.tabs { display: grid; gap: 5px; }
+.tab {
+  position: relative; display: flex; align-items: center; gap: 11px; text-align: left;
+  width: 100%; min-height: 43px; padding: 8px 11px; border: 1px solid transparent;
+  border-radius: 7px; background: transparent; color: var(--muted); font-weight: 550;
+}
+.tab:hover { background: rgb(255 255 255 / .065); color: var(--white); }
+.tab[aria-selected="true"] { color: var(--white); border-color: rgb(0 242 255 / .22); background: linear-gradient(90deg, rgb(0 242 255 / .12), rgb(26 102 255 / .11)); }
+.tab[aria-selected="true"]::before { content: ""; position: absolute; left: -1px; top: 11px; bottom: 11px; width: 2px; border-radius: 2px; background: var(--cyan); }
+.tab[aria-selected="true"] .icon { color: var(--cyan); }
+.rail-footer { margin-top: auto; padding: 19px 10px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: .83rem; display: flex; align-items: center; gap: 9px; }
+.rail-footer .icon { width: 15px; }
+form { min-width: 0; display: flex; flex-direction: column; }
+.panel { flex: 1; min-width: 0; padding: 26px 30px 28px; }
+.eyebrow { color: var(--cyan); margin-bottom: 7px; }
+h1 { font-size: clamp(24px, 3.2vw, 36px); line-height: 1.15; font-weight: 650; letter-spacing: -.038em; }
+h2 { font-size: 17px; line-height: 1.3; font-weight: 650; }
+h3 { font-size: 1rem; font-weight: 650; }
+.lead { color: var(--muted); margin: 8px 0 22px; }
+.widget-layout { display: grid; grid-template-columns: minmax(225px, .75fr) minmax(360px, 1.25fr); gap: 16px; align-items: start; }
+.card { border: 1px solid var(--line); border-radius: 11px; background: rgb(255 255 255 / .035); min-width: 0; }
+.preferences { padding: 17px; }
+.preferences > h2 { margin-bottom: 14px; }
+.preference { padding: 15px 0; border-top: 1px solid var(--line); }
+.preference:last-child { padding-bottom: 0; }
+.preference-title { display: flex; align-items: center; gap: 8px; }
+.preference-title .icon { color: var(--cyan); }
+.help { display: block; color: var(--muted); font-size: .89rem; line-height: 1.5; }
+.preference .help { margin-top: 6px; }
+.position { display: inline-flex; gap: 6px; align-items: center; margin: 10px 0 11px; color: var(--white); font-size: .89rem; padding: 3px 8px; border-radius: 5px; background: rgb(255 255 255 / .08); }
+.position .icon { width: 14px; height: 14px; color: var(--cyan); }
+.tip { display: flex; align-items: flex-start; gap: 9px; margin-top: 13px; padding: 2px 6px; }
+.tip .icon { color: var(--muted); width: 15px; height: 15px; margin-top: 2px; }
+.button { min-height: 38px; border-radius: 7px; border: 1px solid rgb(255 255 255 / .24); padding: 7px 13px; background: rgb(255 255 255 / .045); font-weight: 600; }
+.button:hover { background: rgb(255 255 255 / .115); }
+.reset { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; font-size: .89rem; }
+.reset .icon { width: 14px; height: 14px; }
+.switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.switch {
+  appearance: none; flex: none; position: relative; width: 40px; height: 24px; margin: 1px 0 0;
+  border-radius: 20px; border: 1px solid rgb(255 255 255 / .53); background: var(--navy); cursor: pointer;
+}
+.switch::before { content: ""; position: absolute; width: 12px; height: 12px; left: 5px; top: 5px; border-radius: 50%; background: var(--white); }
+.switch:checked { background: var(--cyan); border-color: var(--cyan); }
+.switch:checked::before { left: 21px; background: var(--void); }
+.preview { padding: 14px; display: grid; gap: 12px; }
+.preview-head, .stage-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.preview-head { padding: 1px 2px 0; }
+.live { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .78rem; }
+.live::before { content: ""; width: 6px; height: 6px; background: var(--cyan); border-radius: 50%; box-shadow: 0 0 10px var(--cyan); }
+.stage {
+  position: relative; min-height: 256px; border-radius: 7px; border: 1px solid rgb(255 255 255 / .16); overflow: hidden;
+  background: radial-gradient(ellipse at 25% 78%, rgb(26 102 255 / .26), transparent 56%), linear-gradient(145deg, var(--navy), var(--void) 76%);
+  isolation: isolate;
+}
+.wallpaper { position: absolute; width: 100%; height: 100%; inset: 0; pointer-events: none; }
+.stage-top { position: absolute; top: 13px; left: 13px; right: 13px; color: var(--muted); font-size: .73rem; letter-spacing: .10em; text-transform: uppercase; }
+.stage-top span { display: flex; align-items: center; gap: 6px; }
+.stage-top .icon { width: 13px; height: 13px; }
+.stage-floor { position: absolute; inset: auto 0 0; height: 24px; border-top: 1px solid var(--line); background: rgb(8 12 24 / .75); display: flex; align-items: center; justify-content: center; gap: 7px; }
+.stage-floor .icon { width: 12px; height: 12px; color: var(--muted); }
+.stage-floor i { width: 65px; height: 8px; border-radius: 3px; border: 1px solid var(--line); }
+.anchor { position: absolute; bottom: 28px; left: 6px; width: 18px; height: 18px; border-left: 1px solid var(--cyan); border-bottom: 1px solid var(--cyan); border-radius: 0 0 0 4px; opacity: .65; }
+.bounds { position: absolute; inset: 91px 72px 92px; pointer-events: none; }
+.orb {
+  --pulse: 5.2s; --strength: 1.045; position: absolute; top: var(--y, 100%); left: var(--x, 0%);
+  width: 134px; height: 134px; padding: 0; background: transparent; border: 0; border-radius: 50%;
+  transform: translate(-50%, -50%); touch-action: none; cursor: grab; pointer-events: auto;
+}
+.orb:active { cursor: grabbing; }
+.orb svg { width: 100%; height: 100%; display: block; pointer-events: none; overflow: visible; }
+.halo { opacity: .66; transition: opacity .16s; }
+.star-core { transform-origin: 100px 100px; animation: pulse var(--pulse) ease-in-out infinite; }
+.satellite { transform-origin: 100px 100px; animation: shimmer var(--pulse) ease-in-out infinite alternate; }
+.orb[data-state="listen"] { --pulse: 2.5s; --strength: 1.13; }
+.orb[data-state="think"] { --pulse: 1.55s; --strength: 1.09; }
+.orb[data-state="respond"] { --pulse: 1.95s; --strength: 1.19; }
+.orb[data-state="listen"] .halo, .orb[data-state="respond"] .halo, .orb:hover .halo { opacity: 1; }
+.orb[data-state="think"] .orbit-back { stroke: var(--violet); stroke-width: 2; }
+.orb[data-state="listen"] .orbit-front { stroke: var(--cyan); stroke-width: 2; }
+.orb[data-state="respond"] .satellite { stroke-width: 2.2; }
+@keyframes pulse { 50% { transform: scale(var(--strength)); opacity: .83; } }
+@keyframes shimmer { to { transform: rotate(6deg); opacity: .63; } }
+html.page-hidden .star-core, html.page-hidden .satellite,
+.stage.offscreen .star-core, .stage.offscreen .satellite { animation-play-state: paused; }
+html[data-reduced] .star-core, html[data-reduced] .satellite { animation: none; }
+html[data-reduced] .halo { transition: none; }
+@media (prefers-reduced-motion: reduce) { .star-core, .satellite { animation: none; } .halo { transition: none; } }
+fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+legend { padding: 0 0 7px; color: var(--muted); }
+.states { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 7px; background: rgb(8 12 24 / .55); }
+.state { position: relative; display: grid; text-align: center; }
+.state input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.state span { display: grid; place-items: center; overflow-wrap: anywhere; line-height: 1.2; min-height: 33px; padding: 4px 2px; border-radius: 4px; border: 1px solid transparent; font-size: .85rem; font-weight: 550; color: var(--muted); }
+.state input:checked + span { background: rgb(0 242 255 / .12); border-color: rgb(0 242 255 / .37); color: var(--white); }
+.state input:focus-visible + span { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.state input:hover + span { color: var(--white); }
+.state-text { min-height: 1.5em; padding: 0 2px; }
+.settings-card { max-width: 680px; padding: 6px 19px; }
+.field { padding: 16px 0; }
+.field + .field { border-top: 1px solid var(--line); }
+.field label { font-weight: 600; }
+.field .help { margin-top: 5px; }
+.control { display: block; width: 100%; margin-top: 8px; min-height: 41px; padding: 8px 10px; border: 1px solid rgb(255 255 255 / .36); border-radius: 6px; background: var(--void); color: var(--white); }
+.control:disabled { opacity: .55; }
+textarea.control { resize: vertical; }
+.error { margin-top: 8px; color: var(--white); border-left: 2px solid var(--violet); padding-left: 9px; }
+.actions { min-width: 0; border-top: 1px solid var(--line); padding: 14px 30px; background: rgb(255 255 255 / .024); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.footer-note { display: flex; gap: 8px; align-items: center; }
+.footer-note .icon { color: var(--cyan); width: 15px; height: 15px; }
+.action-buttons { display: flex; gap: 8px; }
+.primary { min-width: 92px; color: var(--void); background: var(--cyan); border-color: var(--cyan); }
+.primary:hover { color: var(--void); background: var(--white); border-color: var(--white); }
+@media (max-width: 980px) { .window { grid-template-columns: 190px minmax(0, 1fr); } .panel, .actions { padding-inline: 20px; } .widget-layout { grid-template-columns: minmax(180px, .75fr) minmax(280px, 1.25fr); } }
+@media (max-width: 790px) {
+  body { padding: 14px; place-items: start center; }
+  .window { grid-template: auto auto 1fr / minmax(0, 1fr); min-height: 0; }
+  .sidebar { display: block; padding: 14px 16px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .brand { margin: 0 0 12px; width: 92px; height: 22px; }
+  .rail-label, .rail-footer { display: none; }
+  .tabs { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+}
+@media (max-width: 565px) { .widget-layout { grid-template-columns: minmax(0, 1fr); } .panel, .actions { padding-inline: 14px; } .actions { align-items: flex-start; } .action-buttons { margin-left: auto; } }
+@media (forced-colors: active) { .switch:checked { background: Highlight; } .switch::before, .status .icon { background: ButtonText; } .tab[aria-selected="true"], .state input:checked + span { border-color: Highlight; } }
+</style>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10Z"/></symbol>
+  <symbol id="i-widget" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="15" rx="3"/><path d="M8 16h3m-1.5-1.5v3M5 8h14"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/></symbol>
+  <symbol id="i-memory" viewBox="0 0 24 24"><path d="M5 5h14v16l-7-4-7 4V5ZM9 9h6m-6 4h6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5c0 4.7 3.5 8 7.5 10 4-2 7.5-5.3 7.5-10V6L12 3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 10-7 10S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2"/></symbol>
+  <symbol id="i-corner" viewBox="0 0 24 24"><path d="M5 5v14h14M9 15l8-8"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 7M4 5v5h5"/></symbol>
+  <symbol id="i-motion" viewBox="0 0 24 24"><path d="M2 12h4l3-6 4 12 3-6h6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></symbol>
+</svg>
+<main class="window" aria-label="Configuración de Vega">
+  <header class="titlebar">
+    <span><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>Configuración de Vega</span>
+    <div class="chrome" aria-hidden="true">
+      <svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg>
+      <svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9"/></svg>
+      <svg viewBox="0 0 12 12"><path d="m1 1 10 10M11 1 1 11"/></svg>
+    </div>
+  </header>
+  <aside class="sidebar" aria-label="Secciones de configuración">
+    <svg class="brand" viewBox="0 0 118 28" role="img" aria-label="Vega">
+      <path fill="var(--white)" d="M0 2h5l8 17L21 2h5L13 28 0 2ZM32 2h21v4H37v6h13v4H37v6h16v4H32V2Zm35 0h15v4H68l-5 5v8l4 3h10v-5h-7v-4h12v13H65l-7-5V9l9-7Zm33 0h5l13 24h-5l-3-6H95l-3 6h-5l13-24Zm-3 14h11l-5.5-10L97 16Z"/>
+      <circle cx="13" cy="9" r="2.3" fill="var(--cyan)"/>
+    </svg>
+    <p class="rail-label" aria-hidden="true">Preferencias</p>
+    <div class="tabs" role="tablist" aria-label="Preferencias" aria-orientation="vertical">
+      <button class="tab" type="button" role="tab" id="tab-widget" aria-selected="true" aria-controls="widget"><svg class="icon" aria-hidden="true"><use href="#i-widget"/></svg>Widget y apariencia</button>
+      <button class="tab" type="button" role="tab" id="tab-identity" aria-selected="false" aria-controls="identity" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg>Identidad</button>
+      <button class="tab" type="button" role="tab" id="tab-engine" aria-selected="false" aria-controls="engine" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-chip"/></svg>Motor local</button>
+      <button class="tab" type="button" role="tab" id="tab-memory" aria-selected="false" aria-controls="memory" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-memory"/></svg>Historial y recuerdos</button>
+      <button class="tab" type="button" role="tab" id="tab-search" aria-selected="false" aria-controls="search" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>Búsqueda semántica</button>
+    </div>
+    <p class="rail-footer"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Prototipo sin conexión</p>
+  </aside>
+  <form id="settings" autocomplete="off">
+    <section class="panel" id="widget" role="tabpanel" aria-labelledby="tab-widget" tabindex="0">
+      <p class="eyebrow">Escritorio</p>
+      <h1>Widget y apariencia</h1>
+      <p class="lead">Elige dónde aparece Vega y prueba cómo reacciona su orbe.</p>
+      <div class="widget-layout">
+        <div>
+          <section class="card preferences" aria-labelledby="preferences-title">
+            <h2 id="preferences-title">Comportamiento</h2>
+            <div class="preference">
+              <h3 class="preference-title"><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg>Posición del widget</h3>
+              <p class="help">Vega aparece abajo a la izquierda de forma predeterminada.</p>
+              <div class="position"><svg class="icon" aria-hidden="true"><use href="#i-corner"/></svg><span id="position" role="status">Inferior izquierda</span></div>
+              <button type="button" class="button reset" id="reset"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg>Restablecer posición</button>
+            </div>
+            <div class="preference">
+              <div class="switch-row">
+                <h3 class="preference-title"><svg class="icon" aria-hidden="true"><use href="#i-motion"/></svg><label for="reduce">Reducir movimiento</label></h3>
+                <input type="checkbox" role="switch" class="switch" id="reduce" name="reduce" aria-describedby="motion-help">
+              </div>
+              <p class="help" id="motion-help">Mantiene el orbe quieto. Si Windows ya reduce el movimiento, el orbe no se anima.</p>
+            </div>
+          </section>
+          <p class="tip help" id="drag-help"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>Arrastra el orbe o selecciónalo con Tab y muévelo con las flechas.</p>
+        </div>
+        <section class="card preview" aria-labelledby="preview-title">
+          <div class="preview-head"><h2 id="preview-title">Vista previa</h2><span class="live">Interactiva</span></div>
+          <div class="stage">
+            <svg class="wallpaper" viewBox="0 0 460 256" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="ribbon" x1="0" y1="1" x2="1" y2="0" gradientUnits="objectBoundingBox"><stop stop-color="#1A66FF" stop-opacity=".04"/><stop offset=".74" stop-color="#1A66FF" stop-opacity=".25"/><stop offset="1" stop-color="#883DFF" stop-opacity=".17"/></linearGradient>
+                <linearGradient id="ribbon-edge"><stop stop-color="#00F2FF" stop-opacity="0"/><stop offset=".8" stop-color="#1A66FF" stop-opacity=".52"/><stop offset="1" stop-color="#883DFF" stop-opacity=".45"/></linearGradient>
+                <pattern id="desktop-grid" width="23" height="23" patternUnits="userSpaceOnUse"><path d="M23 0H0V23" stroke="#FFFFFF" stroke-opacity=".08" fill="none"/></pattern>
+              </defs>
+              <path d="M0 0h460v256H0z" fill="url(#desktop-grid)"/>
+              <path d="M115 256C195 169 309 179 345 106c19-40 44-50 115-51v201Z" fill="url(#ribbon)"/>
+              <path d="M115 256C195 169 309 179 345 106c19-40 44-50 115-51M160 256c77-64 176-71 210-130 21-38 44-48 90-52M216 256c74-48 140-63 174-112 22-33 42-46 70-48" fill="none" stroke="url(#ribbon-edge)"/>
+            </svg>
+            <div class="stage-top"><span><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg>Escritorio simulado</span></div>
+            <div class="anchor" aria-hidden="true"></div>
+            <div class="stage-floor" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M5 5h6v6H5zm8 0h6v6h-6zM5 13h6v6H5zm8 0h6v6h-6z"/></svg><i></i><svg class="icon"><use href="#i-search"/></svg></div>
+            <div class="bounds" id="bounds">
+              <button class="orb" id="orb" type="button" data-state="idle" aria-label="Orbe de Vega, posición en el escritorio" aria-describedby="drag-help">
+                <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="aura"><stop stop-color="#1A66FF" stop-opacity=".78"/><stop offset=".58" stop-color="#1A66FF" stop-opacity=".41"/><stop offset="1" stop-color="#883DFF" stop-opacity="0"/></radialGradient>
+                    <radialGradient id="glass" cx="45%" cy="39%" r="65%"><stop stop-color="#1A66FF" stop-opacity=".49"/><stop offset=".58" stop-color="#0D152D" stop-opacity=".82"/><stop offset=".83" stop-color="#1A66FF" stop-opacity=".64"/><stop offset="1" stop-color="#883DFF" stop-opacity=".9"/></radialGradient>
+                    <linearGradient id="rim" x2=".82" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#00F2FF"/><stop offset=".42" stop-color="#1A66FF" stop-opacity=".52"/><stop offset=".75" stop-color="#883DFF"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".8"/></linearGradient>
+                    <radialGradient id="shine"><stop stop-color="#FFFFFF" stop-opacity=".9"/><stop offset=".37" stop-color="#00F2FF" stop-opacity=".47"/><stop offset="1" stop-color="#1A66FF" stop-opacity="0"/></radialGradient>
+                    <linearGradient id="ice"><stop stop-color="#00F2FF" stop-opacity="0"/><stop offset=".53" stop-color="#00F2FF"/><stop offset=".76" stop-color="#FFFFFF"/><stop offset="1" stop-color="#00F2FF" stop-opacity="0"/></linearGradient>
+                    <linearGradient id="plasma"><stop stop-color="#883DFF" stop-opacity="0"/><stop offset=".55" stop-color="#883DFF"/><stop offset=".81" stop-color="#FFFFFF"/><stop offset="1" stop-color="#883DFF" stop-opacity="0"/></linearGradient>
+                    <linearGradient id="orbit"><stop stop-color="#00F2FF" stop-opacity=".22"/><stop offset=".32" stop-color="#FFFFFF" stop-opacity=".89"/><stop offset=".7" stop-color="#00F2FF" stop-opacity=".88"/><stop offset="1" stop-color="#883DFF" stop-opacity=".37"/></linearGradient>
+                  </defs>
+                  <circle class="halo" cx="100" cy="100" r="100" fill="url(#aura)"/>
+                  <ellipse class="orbit-back" cx="100" cy="100" rx="91" ry="34" transform="rotate(31 100 100)" fill="none" stroke="#1A66FF" stroke-width="1.3" opacity=".8"/>
+                  <circle cx="100" cy="100" r="63" fill="url(#glass)" stroke="url(#rim)" stroke-width="1.7"/>
+                  <ellipse cx="96" cy="82" rx="48" ry="25" transform="rotate(-28 96 82)" fill="url(#shine)" opacity=".38"/>
+                  <path d="M42 111C34 74 66 40 104 42M48 99C47 73 70 50 96 49" fill="none" stroke="url(#ice)" stroke-width="4"/>
+                  <path d="M83 154c39 18 79-11 79-50M99 152c28 4 51-14 56-38" fill="none" stroke="url(#plasma)" stroke-width="4.6"/>
+                  <ellipse class="orbit-front" cx="100" cy="100" rx="93" ry="29" transform="rotate(-24 100 100)" fill="none" stroke="url(#orbit)" stroke-width="1.5"/>
+                  <path d="M31 74c10 23 43 50 77 62 22 8 44 12 61 8" fill="none" stroke="url(#plasma)" stroke-width="1.4"/>
+                  <g class="star-core">
+                    <circle cx="100" cy="100" r="49" fill="url(#shine)"/>
+                    <path d="M100 48c4 35 14 46 55 52-41 5-51 17-55 52-5-35-16-47-55-52 39-6 50-17 55-52Z" fill="#00F2FF" opacity=".46"/>
+                    <path d="M100 55c3 30 12 40 47 45-35 4-44 15-47 45-4-30-13-41-47-45 34-5 43-15 47-45Z" fill="#FFFFFF"/>
+                  </g>
+                  <g class="satellite" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round">
+                    <path d="M24 111v10m-5-5h10M154 40v10m-5-5h10m20 84v8m-4-4h8M63 155v8m-4-4h8"/>
+                    <circle cx="170" cy="66" r="2.7" fill="#00F2FF"/><circle cx="40" cy="54" r="1.4" fill="#FFFFFF"/><circle cx="138" cy="165" r="1.6" fill="#883DFF"/>
+                  </g>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <fieldset>
+            <legend>Estado del orbe</legend>
+            <div class="states">
+              <label class="state"><input type="radio" name="state" value="idle" checked><span>En reposo</span></label>
+              <label class="state"><input type="radio" name="state" value="listen"><span>Escucha</span></label>
+              <label class="state"><input type="radio" name="state" value="think"><span>Piensa</span></label>
+              <label class="state"><input type="radio" name="state" value="respond"><span>Responde</span></label>
+            </div>
+          </fieldset>
+          <p class="help state-text" id="state-text" role="status">Vega está lista para una consulta.</p>
+        </section>
+      </div>
+    </section>
+    <section class="panel" id="identity" role="tabpanel" aria-labelledby="tab-identity" tabindex="0" hidden>
+      <p class="eyebrow">Asistente</p><h1>Identidad</h1><p class="lead">Personaliza el nombre y la forma de responder de Vega.</p>
+      <div class="card settings-card">
+        <div class="field"><label for="name">Nombre del asistente</label><input class="control" id="name" name="name" value="Vega"></div>
+        <div class="field"><label for="style">Estilo de respuesta</label><span class="help" id="style-help">Describe el tono y la forma de responder.</span><textarea class="control" id="style" name="style" aria-describedby="style-help" rows="3">Clara, cercana y concisa</textarea></div>
+      </div>
+    </section>
+    <section class="panel" id="engine" role="tabpanel" aria-labelledby="tab-engine" tabindex="0" hidden>
+      <p class="eyebrow">Asistente</p><h1>Motor local</h1><p class="lead">Elige qué motor responde. Puedes guardar sin un ID si aún no has descargado un modelo.</p>
+      <div class="card settings-card">
+        <div class="field"><label for="provider">Motor activo</label><span class="help" id="provider-help">Solo se usará el identificador del motor activo.</span><select class="control" id="provider" name="provider" aria-describedby="provider-help"><option>Magnitude</option><option>Ollama</option></select></div>
+        <div class="field"><label for="magnitude">ID de modelo en Magnitude</label><span class="help" id="magnitude-help">Pega el ID exacto que muestra Magnitude.</span><input class="control" id="magnitude" name="magnitude" aria-describedby="magnitude-help" spellcheck="false"></div>
+        <div class="field"><label for="ollama">ID de modelo en Ollama</label><span class="help" id="ollama-help">Copia el nombre exacto de «ollama list», incluida la etiqueta si aparece.</span><input class="control" id="ollama" name="ollama" aria-describedby="ollama-help" spellcheck="false"></div>
+      </div>
+    </section>
+    <section class="panel" id="memory" role="tabpanel" aria-labelledby="tab-memory" tabindex="0" hidden>
+      <p class="eyebrow">Datos locales</p><h1>Historial y recuerdos</h1><p class="lead">Decide qué se guarda y qué recuerdos puede usar Vega.</p>
+      <div class="card settings-card">
+        <div class="field switch-row"><div><label for="history">Guardar historial</label><span class="help" id="history-help">Guarda en este equipo los intercambios completados desde que actives la opción. Los hilos se conservan hasta que los elimines desde el historial.</span></div><input type="checkbox" role="switch" class="switch" id="history" name="history" aria-describedby="history-help"></div>
+        <div class="field switch-row"><div><label for="recall">Usar recuerdos</label><span class="help" id="recall-help">Sin búsqueda automática, comparte todos tus recuerdos guardados con el motor local activo en cada pregunta, incluso si cambias de motor o empiezas otra conversación.</span></div><input type="checkbox" role="switch" class="switch" id="recall" name="recall" aria-describedby="recall-help"></div>
+        <div class="field switch-row"><div><label for="suggest">Sugerir recuerdos</label><span class="help" id="suggest-help">Vega detecta posibles recuerdos en este equipo sin consultar de nuevo al modelo. Solo los guarda si aceptas.</span></div><input type="checkbox" role="switch" class="switch" id="suggest" name="suggest" aria-describedby="suggest-help"></div>
+      </div>
+    </section>
+    <section class="panel" id="search" role="tabpanel" aria-labelledby="tab-search" tabindex="0" hidden>
+      <p class="eyebrow">Datos locales</p><h1>Búsqueda semántica</h1><p class="lead">Configura cómo encuentra Vega los fragmentos relevantes de tus datos guardados.</p>
+      <div class="card settings-card">
+        <div class="field switch-row"><div><label for="embedded">Usar EmbeddingGemma local (CPU)</label><span class="help" id="embedded-help">Requiere instalar EmbeddingGemma y no usa Ollama. Al guardar, indexa recuerdos e historial en segundo plano, incluso sin búsqueda automática. El índice cifrado se conserva al desactivarlo.</span></div><input type="checkbox" role="switch" class="switch" id="embedded" name="embedded" aria-describedby="embedded-help"></div>
+        <div class="field"><label for="embedding">Modelo de embeddings en Ollama</label><span class="help" id="embedding-help">Si no eliges EmbeddingGemma, indica el nombre de un modelo instalado en Ollama, incluso si chateas con Magnitude. Vega no descarga modelos automáticamente.</span><input class="control" id="embedding" name="embedding" aria-describedby="embedding-help embedding-error" spellcheck="false"><p class="error help" id="embedding-error" role="alert" hidden>Para activar el modelo integrado, marca «Usar EmbeddingGemma local (CPU)».</p></div>
+        <div class="field switch-row"><div><label for="auto">Activar búsqueda automática</label><span class="help" id="auto-help">Autoriza procesar recuerdos e historial guardados aunque sus opciones estén desactivadas. Vega envía solo los fragmentos relevantes al chat local activo.</span></div><input type="checkbox" role="switch" class="switch" id="auto" name="auto" aria-describedby="auto-help"></div>
+      </div>
+    </section>
+    <footer class="actions">
+      <div class="footer-note help"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span id="feedback" role="status">Los cambios se simulan solo en esta página.</span></div>
+      <div class="action-buttons"><button type="button" class="button" id="cancel">Cancelar</button><button type="submit" class="button primary">Guardar</button></div>
+    </footer>
+  </form>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const form = byId('settings');
+const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+const controls = Array.from(form.querySelectorAll('[name]:not([name="state"])'));
+const orb = byId('orb');
+const bounds = byId('bounds');
+const embedded = byId('embedded');
+const embedding = byId('embedding');
+const root = document.documentElement;
+const origin = { x: 0, y: 1 };
+const states = {
+  idle: 'Vega está lista para una consulta.',
+  listen: 'Vega está recibiendo tu consulta.',
+  think: 'Vega está preparando una respuesta.',
+  respond: 'Vega está mostrando la respuesta.'
+};
+let position = { ...origin };
+let drag = null;
+
+function selectTab(active) {
+  for (const tab of tabs) {
+    const selected = tab === active;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    byId(tab.getAttribute('aria-controls')).hidden = !selected;
+  }
+}
+for (const tab of tabs) tab.addEventListener('click', () => selectTab(tab));
+document.querySelector('[role="tablist"]').addEventListener('keydown', event => {
+  const index = tabs.indexOf(event.target);
+  if (index < 0) return;
+  const next = { ArrowDown: index + 1, ArrowRight: index + 1, ArrowUp: index - 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+  if (!Number.isInteger(next)) return;
+  event.preventDefault();
+  const target = tabs[(next + tabs.length) % tabs.length];
+  selectTab(target);
+  target.focus();
+});
+
+function showState(state) {
+  orb.dataset.state = state;
+  byId('state-text').textContent = states[state];
+}
+form.addEventListener('change', event => {
+  if (event.target.name === 'state') showState(event.target.value);
+  if (event.target === embedded || event.target === byId('reduce')) updateOptions();
+});
+
+function setPosition(x, y) {
+  position = { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
+  orb.style.setProperty('--x', `${position.x * 100}%`);
+  orb.style.setProperty('--y', `${position.y * 100}%`);
+}
+function snapshot() {
+  return { position: { ...position }, fields: controls.map(field => field.type === 'checkbox' ? field.checked : field.value) };
+}
+let saved = snapshot();
+function showPosition() {
+  const label = position.x === origin.x && position.y === origin.y ? 'Inferior izquierda' : 'Posición personalizada';
+  const output = byId('position');
+  if (output.textContent !== label) output.textContent = label;
+}
+function endDrag(event) {
+  if (!drag || event.pointerId !== drag.id) return;
+  drag = null;
+  showPosition();
+}
+orb.addEventListener('pointerdown', event => {
+  if (drag || !event.isPrimary || event.button !== 0) return;
+  const { width, height } = bounds.getBoundingClientRect();
+  if (!width || !height) return;
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, position, width, height };
+  orb.setPointerCapture(event.pointerId);
+});
+orb.addEventListener('pointermove', event => {
+  if (!drag || event.pointerId !== drag.id) return;
+  setPosition(drag.position.x + (event.clientX - drag.x) / drag.width, drag.position.y + (event.clientY - drag.y) / drag.height);
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) orb.addEventListener(type, endDrag);
+orb.addEventListener('keydown', event => {
+  const step = { ArrowLeft: [-.06, 0], ArrowRight: [.06, 0], ArrowUp: [0, -.09], ArrowDown: [0, .09] }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  setPosition(position.x + step[0], position.y + step[1]);
+  showPosition();
+});
+byId('reset').addEventListener('click', () => { setPosition(origin.x, origin.y); showPosition(); });
+
+function clearError() {
+  byId('embedding-error').hidden = true;
+  embedding.removeAttribute('aria-invalid');
+}
+function updateOptions() {
+  root.toggleAttribute('data-reduced', byId('reduce').checked);
+  embedding.disabled = embedded.checked;
+  if (embedded.checked) clearError();
+}
+embedding.addEventListener('input', clearError);
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!embedded.checked && embedding.value === 'vega://embeddinggemma') {
+    selectTab(byId('tab-search'));
+    embedding.setAttribute('aria-invalid', 'true');
+    byId('embedding-error').hidden = false;
+    byId('feedback').textContent = 'No se guardaron los cambios.';
+    embedding.focus();
+    return;
+  }
+  byId('name').value = byId('name').value.trim() ? byId('name').value : 'Vega';
+  byId('style').value = byId('style').value.trim() ? byId('style').value : 'Clara, cercana y concisa';
+  saved = snapshot();
+  byId('feedback').textContent = 'Preferencias guardadas para esta sesión de la maqueta.';
+});
+byId('cancel').addEventListener('click', () => {
+  controls.forEach((field, index) => {
+    if (field.type === 'checkbox') field.checked = saved.fields[index];
+    else field.value = saved.fields[index];
+  });
+  setPosition(saved.position.x, saved.position.y);
+  showPosition();
+  clearError();
+  updateOptions();
+  byId('feedback').textContent = 'Se descartaron los cambios sin guardar.';
+});
+function syncVisibility() { root.classList.toggle('page-hidden', document.hidden); }
+document.addEventListener('visibilitychange', syncVisibility);
+const stage = orb.closest('.stage');
+new IntersectionObserver(([entry]) => stage.classList.toggle('offscreen', !entry.isIntersecting)).observe(stage);
+syncVisibility();
+updateOptions();
+</script>
+</body>
+</html>

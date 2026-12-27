@@ -1,0 +1,9 @@
+{
+  "title":"Vega · Invocación con núcleo neuronal",
+  "brief":"Arrastra el núcleo o muévelo con las flechas. Pulsa Esc para cerrar la consulta y ocultar Vega. Invócala desde la bandeja para recuperar la última posición. La conversación de clase es una simulación local.",
+  "artboards":[
+    {"file":"01-luz.html","title":"Luz · Solo el núcleo","tradeoff":"El escritorio queda libre. Pulsa el orbe para escribir.","width":1280,"height":800},
+    {"file":"02-pulso.html","title":"Pulso · Entrada directa","tradeoff":"El campo de consulta está siempre a mano. Ocupa una franja horizontal junto al núcleo.","width":1280,"height":800},
+    {"file":"03-eclipse.html","title":"Eclipse · Accesos orbitales","tradeoff":"Los botones rodean al orbe sin mostrar un panel completo. Permiten elegir entre escribir y ver una consulta de ejemplo.","width":1280,"height":800}
+  ]
+}
