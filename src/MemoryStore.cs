@@ -20,6 +20,8 @@ namespace Vega
     {
         public const int MaxItems = 32;
         public const int MaxTextLength = 500;
+        private const string UnreadableMessage = "No se pudo leer este recuerdo. Puedes eliminarlo.";
+        private const string MissingSelectionMessage = "El recuerdo seleccionado no está en la lista revisada.";
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         private readonly string path;
         private static long revision;
@@ -43,9 +45,14 @@ namespace Vega
         public PersonalMemory[] List()
         {
             if (!Exists()) return new PersonalMemory[0];
-            var memories = new List<PersonalMemory>();
             // Read/write access allows SQLite to recover a hot journal without creating a database on read.
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+                return List(db);
+        }
+
+        private static PersonalMemory[] List(HistoryDatabase db)
+        {
+            var memories = new List<PersonalMemory>();
             // An invalid key cannot safely identify a record for editing or deletion.
             using (var query = db.Prepare("SELECT id, text FROM memories WHERE typeof(id) = 'blob' " +
                 "AND length(id) = 16 ORDER BY rowid LIMIT ?1"))
@@ -68,19 +75,9 @@ namespace Vega
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.Create))
             {
                 db.Execute("BEGIN IMMEDIATE");
-                db.Execute("CREATE TABLE IF NOT EXISTS memories (id BLOB NOT NULL PRIMARY KEY " +
-                    "CHECK(typeof(id) = 'blob' AND length(id) = 16), text BLOB NOT NULL)");
-                using (var insert = db.Prepare("INSERT INTO memories(id, text) SELECT ?1, ?2 " +
-                    "WHERE (SELECT COUNT(*) FROM memories) < ?3"))
-                {
-                    insert.Bind(1, id.ToByteArray());
-                    insert.Bind(2, encrypted);
-                    insert.Bind(3, MaxItems);
-                    insert.Execute();
-                    if (!db.Changed) throw new InvalidOperationException("Puedes guardar hasta " + MaxItems + " recuerdos. Elimina uno antes de añadir otro.");
-                }
-                db.Execute("COMMIT");
-                Interlocked.Increment(ref revision);
+                EnsureTable(db);
+                Insert(db, id, encrypted);
+                CommitSave(db);
             }
             NotifySaved(id);
             return id;
@@ -99,19 +96,113 @@ namespace Vega
                     read.Bind(1, key);
                     if (!read.Read()) return false;
                     if (ReadText(read, 0) == null)
-                        throw new InvalidDataException("No se pudo leer este recuerdo. Puedes eliminarlo.");
+                        throw new InvalidDataException(UnreadableMessage);
                 }
-                using (var update = db.Prepare("UPDATE memories SET text = ?2 WHERE id = ?1"))
-                {
-                    update.Bind(1, key);
-                    update.Bind(2, encrypted);
-                    update.Execute();
-                }
-                db.Execute("COMMIT");
-                Interlocked.Increment(ref revision);
+                Update(db, key, encrypted);
+                CommitSave(db);
             }
             NotifySaved(id);
             return true;
+        }
+
+        // Pass a snapshot from List(); selected order determines which ID survives. Cancel without calling.
+        public Guid ApplyConfirmedResolution(PersonalMemory[] reviewed, Guid[] selected, string text)
+        {
+            if (reviewed == null) throw new ArgumentNullException("reviewed");
+            if (selected == null) throw new ArgumentNullException("selected");
+            if (reviewed.Length > MaxItems) throw new ArgumentException("La lista revisada es demasiado grande.", "reviewed");
+            if (selected.Length > MaxItems) throw new ArgumentException("Hay demasiados recuerdos seleccionados.", "selected");
+            reviewed = (PersonalMemory[])reviewed.Clone();
+            selected = (Guid[])selected.Clone();
+            var encrypted = Protect(text);
+            bool canCreate = reviewed.Length == 0 && selected.Length == 0;
+            if (canCreate) Directory.CreateDirectory(Path.GetDirectoryName(path));
+            else if (!Exists())
+            {
+                if (reviewed.Length != 0) throw StaleReview();
+                throw new ArgumentException(MissingSelectionMessage, "selected");
+            }
+
+            Guid survivor;
+            using (var db = new HistoryDatabase(path, canCreate ? HistoryDatabase.Access.Create : HistoryDatabase.Access.ReadWrite))
+            {
+                db.Execute("BEGIN IMMEDIATE");
+                if (canCreate) EnsureTable(db);
+                var current = List(db);
+                if (current.Length != reviewed.Length) throw StaleReview();
+                for (int i = 0; i < current.Length; i++)
+                {
+                    if (reviewed[i] == null || current[i].Id != reviewed[i].Id ||
+                        !string.Equals(current[i].Text, reviewed[i].Text, StringComparison.Ordinal))
+                        throw StaleReview();
+                }
+
+                var targets = new HashSet<Guid>();
+                foreach (Guid id in selected)
+                {
+                    if (!targets.Add(id)) throw new ArgumentException("Hay recuerdos seleccionados más de una vez.", "selected");
+                    var row = Array.Find(current, item => item.Id == id);
+                    if (row == null) throw new ArgumentException(MissingSelectionMessage, "selected");
+                    if (!row.IsReadable) throw new InvalidDataException(UnreadableMessage);
+                }
+
+                if (selected.Length == 0)
+                {
+                    survivor = Guid.NewGuid();
+                    Insert(db, survivor, encrypted);
+                }
+                else
+                {
+                    survivor = selected[0];
+                    if (!Update(db, survivor.ToByteArray(), encrypted)) throw StaleReview();
+                    for (int i = 1; i < selected.Length; i++)
+                        if (!Delete(db, selected[i])) throw StaleReview();
+                }
+                CommitSave(db);
+            }
+            NotifySaved(survivor);
+            return survivor;
+        }
+
+        private static InvalidOperationException StaleReview()
+        {
+            return new InvalidOperationException("Los recuerdos han cambiado. Vuelve a revisar la lista antes de confirmar.");
+        }
+
+        private static void EnsureTable(HistoryDatabase db)
+        {
+            db.Execute("CREATE TABLE IF NOT EXISTS memories (id BLOB NOT NULL PRIMARY KEY " +
+                "CHECK(typeof(id) = 'blob' AND length(id) = 16), text BLOB NOT NULL)");
+        }
+
+        private static void Insert(HistoryDatabase db, Guid id, byte[] encrypted)
+        {
+            using (var insert = db.Prepare("INSERT INTO memories(id, text) SELECT ?1, ?2 " +
+                "WHERE (SELECT COUNT(*) FROM memories) < ?3"))
+            {
+                insert.Bind(1, id.ToByteArray());
+                insert.Bind(2, encrypted);
+                insert.Bind(3, MaxItems);
+                insert.Execute();
+                if (!db.Changed) throw new InvalidOperationException("Puedes guardar hasta " + MaxItems + " recuerdos. Elimina uno antes de añadir otro.");
+            }
+        }
+
+        private static bool Update(HistoryDatabase db, byte[] key, byte[] encrypted)
+        {
+            using (var update = db.Prepare("UPDATE memories SET text = ?2 WHERE id = ?1"))
+            {
+                update.Bind(1, key);
+                update.Bind(2, encrypted);
+                update.Execute();
+                return db.Changed;
+            }
+        }
+
+        private static void CommitSave(HistoryDatabase db)
+        {
+            db.Execute("COMMIT");
+            Interlocked.Increment(ref revision);
         }
 
         private void NotifySaved(Guid id)
@@ -124,13 +215,20 @@ namespace Vega
         {
             if (!Exists()) return false;
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+            {
+                bool deleted = Delete(db, id);
+                if (deleted) Interlocked.Increment(ref revision);
+                return deleted;
+            }
+        }
+
+        private static bool Delete(HistoryDatabase db, Guid id)
+        {
             using (var delete = db.Prepare("DELETE FROM memories WHERE id = ?1"))
             {
                 delete.Bind(1, id.ToByteArray());
                 delete.Execute();
-                bool deleted = db.Changed;
-                if (deleted) Interlocked.Increment(ref revision);
-                return deleted;
+                return db.Changed;
             }
         }
 

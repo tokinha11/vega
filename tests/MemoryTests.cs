@@ -40,8 +40,12 @@ internal static class MemoryTests
             + Run("comparison rejects a personal comparison after trabajo como", () =>
                 ComparisonIs(MemoryMatch.None, "Trabajo como tú", "No trabajo como tú"))
             + Run("comparison does not infer conflicts or discard meaningful text", ComparisonUnrelated)
-            + Run("memory suggestions still require a single supported statement", SuggestionUnchanged);
-        Console.WriteLine("{0} passed, {1} failed", 21 - failed, failed);
+            + Run("memory suggestions still require a single supported statement", SuggestionUnchanged)
+            + Run("confirmed insert, replace and merge publish only the committed survivor", () => ConfirmedChanges(root))
+            + Run("confirmed resolution rejects stale reviews and invalid selections without writing", () => RejectedConfirmations(root))
+            + Run("confirmed insert respects validation and capacity; replace works at capacity", () => ConfirmedLimits(root))
+            + Run("confirmed merge rolls back an update and earlier delete if a later delete fails", () => FailedMerge(root));
+        Console.WriteLine("{0} passed, {1} failed", 25 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -311,6 +315,129 @@ internal static class MemoryTests
             Equal(2, list.Items.Count);
         }
         finally { window.Close(); }
+    }
+
+    private static void ConfirmedChanges(string root)
+    {
+        var store = new MemoryStore(Path.Combine(root, "confirmed.sqlite3"));
+        Guid saved = Guid.Empty;
+        PersonalMemory[] published = null;
+        int notifications = 0;
+        long revision = MemoryStore.Revision;
+        Action<string, Guid> onSaved = (path, id) =>
+        {
+            Equal(store.DatabasePath, path);
+            Equal(revision + notifications + 1, MemoryStore.Revision);
+            published = new MemoryStore(path).List();
+            saved = id;
+            notifications++;
+        };
+        MemoryStore.MemorySaved += onSaved;
+        try
+        {
+            Guid first = store.ApplyConfirmedResolution(store.List(), new Guid[0], "Primero");
+            Equal(first, saved);
+            EqualMemories(store, new PersonalMemory(first, "Primero"));
+            Guid second = store.ApplyConfirmedResolution(store.List(), new Guid[0], "Segundo");
+            Equal(second, saved);
+            EqualMemories(store, new PersonalMemory(first, "Primero"), new PersonalMemory(second, "Segundo"));
+            Equal(first, store.ApplyConfirmedResolution(store.List(), new[] { first }, "Editado"));
+            Equal(first, saved);
+            EqualMemories(store, new PersonalMemory(first, "Editado"), new PersonalMemory(second, "Segundo"));
+            Guid kept = store.Add("Sin seleccionar");
+            Guid damaged = store.Add("Dañar");
+            Damage(store.DatabasePath, damaged);
+            Equal(second, store.ApplyConfirmedResolution(store.List(), new[] { second, first }, "Combinado"));
+            Equal(second, saved);
+            var expected = new[] { new PersonalMemory(second, "Combinado"), new PersonalMemory(kept, "Sin seleccionar"),
+                new PersonalMemory(damaged, null) };
+            EqualMemories(published, expected);
+            EqualMemories(store, expected);
+            Equal(6, notifications);
+            Equal(revision + 6, MemoryStore.Revision);
+        }
+        finally { MemoryStore.MemorySaved -= onSaved; }
+    }
+
+    private static void RejectedConfirmations(string root)
+    {
+        var store = new MemoryStore(Path.Combine(root, "rejected.sqlite3"));
+        Guid first = store.Add("Primero");
+        Guid second = store.Add("Segundo");
+        var reviewed = store.List();
+        store.Edit(second, "Cambio sin revisar");
+        RejectConfirmation<InvalidOperationException>(store, reviewed, new[] { first }, "No editar");
+        reviewed = store.List();
+        Guid third = store.Add("Nuevo sin revisar");
+        RejectConfirmation<InvalidOperationException>(store, reviewed, new Guid[0], "No añadir");
+        reviewed = store.List();
+        store.Delete(third);
+        RejectConfirmation<InvalidOperationException>(store, reviewed, new[] { first, third }, "No fusionar");
+        reviewed = store.List();
+        Damage(store.DatabasePath, second);
+        RejectConfirmation<InvalidOperationException>(store, reviewed, new[] { first }, "No editar");
+        reviewed = store.List();
+        RejectConfirmation<ArgumentException>(store, reviewed, new[] { first, first }, "No duplicar selección");
+        RejectConfirmation<ArgumentException>(store, reviewed, new[] { first, third }, "No fusionar");
+        RejectConfirmation<InvalidDataException>(store, reviewed, new[] { first, second }, "No sobrescribir");
+    }
+
+    private static void ConfirmedLimits(string root)
+    {
+        var store = new MemoryStore(Path.Combine(root, "confirmed-limit.sqlite3"));
+        for (int i = 0; i < MemoryStore.MaxItems; i++) store.Add("Recuerdo " + i);
+        var reviewed = store.List();
+        var first = reviewed[0].Id;
+        RejectConfirmation<InvalidOperationException>(store, reviewed, new Guid[0], "No añadir");
+        string limit = new string('a', 498) + "😀";
+        foreach (var bad in new[] { null, "", " \t\r\n", limit + "b", "\uD800" })
+            RejectConfirmation<ArgumentException>(store, reviewed, new[] { first }, bad);
+        Equal(first, store.ApplyConfirmedResolution(reviewed, new[] { first }, limit));
+        reviewed[0] = new PersonalMemory(first, limit);
+        EqualMemories(store, reviewed);
+    }
+
+    private static void FailedMerge(string root)
+    {
+        var store = new MemoryStore(Path.Combine(root, "failed-merge.sqlite3"));
+        Guid first = store.Add("Primero");
+        Guid second = store.Add("Segundo");
+        Guid third = store.Add("Tercero");
+        string thirdKey = BitConverter.ToString(third.ToByteArray()).Replace("-", "");
+        using (var db = new HistoryDatabase(store.DatabasePath, HistoryDatabase.Access.ReadWrite))
+            db.Execute("CREATE TRIGGER reject_third BEFORE DELETE ON memories WHEN OLD.id = X'" + thirdKey +
+                "' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
+        RejectConfirmation<IOException>(store, store.List(), new[] { first, second, third }, "No guardar a medias");
+    }
+
+    private static void RejectConfirmation<T>(MemoryStore store, PersonalMemory[] reviewed, Guid[] selected, string text)
+        where T : Exception
+    {
+        var before = store.List();
+        long revision = MemoryStore.Revision;
+        int notifications = 0;
+        Action<string, Guid> onSaved = (path, id) => notifications++;
+        MemoryStore.MemorySaved += onSaved;
+        try { Throws<T>(() => store.ApplyConfirmedResolution(reviewed, selected, text)); }
+        finally { MemoryStore.MemorySaved -= onSaved; }
+        EqualMemories(store, before);
+        Equal(revision, MemoryStore.Revision);
+        Equal(0, notifications);
+    }
+
+    private static void EqualMemories(MemoryStore store, params PersonalMemory[] expected)
+    {
+        EqualMemories(new MemoryStore(store.DatabasePath).List(), expected);
+    }
+
+    private static void EqualMemories(PersonalMemory[] actual, PersonalMemory[] expected)
+    {
+        Equal(expected.Length, actual.Length);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Equal(expected[i].Id, actual[i].Id);
+            Equal(expected[i].Text, actual[i].Text);
+        }
     }
 
     private static void Damage(string path, Guid id)
