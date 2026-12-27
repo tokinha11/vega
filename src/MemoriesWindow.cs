@@ -188,7 +188,7 @@ namespace Vega
             {
                 bool saved = MemoryResolutionWindow.Save(this, store, editor.Text, selected);
                 if (!saved && editor.Text != selected.Text) return;
-                FinishEdit(saved ? "Recuerdo guardado." : "No se guardó ningún cambio.");
+                FinishEdit("Recuerdo guardado.");
             }
             catch (ArgumentException error) { status.Text = error.Message; }
             catch (InvalidDataException error) { FinishEdit(error.Message); }

@@ -348,14 +348,24 @@ internal static class MemoryTests
         {
             list.SelectedIndex = 0;
             ResolutionTest.Click(window, "_Editar");
+            var status = Controls(window).OfType<TextBlock>().Single(x => x.IsVisible &&
+                x.Text == "Edita el texto y elige «Guardar» para aplicar el cambio.");
+            var before = store.List();
             long revision = MemoryStore.Revision;
             ResolutionTest.Click(window, "_Guardar");
+            Equal("Recuerdo guardado.", status.Text);
+            EqualMemories(store, before);
             Equal(revision, MemoryStore.Revision);
             Equal(true, editor.IsReadOnly);
 
             ResolutionTest.Click(window, "_Editar");
             editor.Text = "Me gusta el café";
-            var before = store.List();
+            ResolutionTest.During(() => ResolutionTest.Click(window, "_Guardar"),
+                dialog => ResolutionTest.Click(dialog, "_Cancelar"));
+            Equal(false, editor.IsReadOnly);
+            Equal("Me gusta el café", editor.Text);
+            EqualMemories(store, before);
+            Equal(revision, MemoryStore.Revision);
             ResolutionTest.During(() => ResolutionTest.Click(window, "_Guardar"), dialog =>
             {
                 Equal(1, Controls(dialog).OfType<CheckBox>().Count());
