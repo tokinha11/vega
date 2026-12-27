@@ -8,10 +8,16 @@ namespace Vega
 
     internal static class MemoryComparison
     {
-        // Closed vocabulary: never guess that a comparison is a job from its suffix.
-        private const string RoleComplement = @"(?= (?:aprendiz|docente|médic[oa]|ingenier[oa]|traductora?|actor|actriz|autora?"
-            + @"|profesora?|programadora?|desarrolladora?|diseñadora?|enfermer[oa]|psicólog[oa]|periodista|abogad[oa])"
-            + @"(?: (?:(?:de|del|en) )?[\p{L}\p{M}]+)?\z)";
+        // A bare role, optionally with one modifier or a short specialty phrase.
+        // Exclude common pronoun, manner and finite-clause markers; this is not a POS parser.
+        private const string NominalWord = @"(?!(?:yo|tú|él|ell[oa]s?|usted(?:es)?|nosotr[oa]s|vosotr[oa]s"
+            + @"|m[íi]|ti|sí|conmigo|contigo|se|me|te|nos|os|le[s]?|lo[s]?|la[s]?|el|un[oa]?s?"
+            + @"|alguien|nadie|cualquiera|est[eo]s?|est[ao]s?|es[eo]s?|es[ao]s?|de|del|en"
+            + @"|así|bien|mal|mejor|peor|antes|ahora|ayer|hoy|siempre|nunca"
+            + @"|pued[oe]s?|quier[oe]s?|hago|hace[s]?|tenía[s]?|tengo|tiene[s]?|exige[s]?)\b)"
+            + @"\p{L}[\p{L}\p{M}]*";
+        private const string RoleComplement = @"(?= " + NominalWord
+            + @"(?: (?:de|del|en) " + NominalWord + @")?(?: " + NominalWord + @")?\z)";
         private const string FirstPersonPredicate = "(?:prefiero|trabajo como" + RoleComplement
             + @"|tengo(?: (?:(?:un )?(?:trabajo|empleo)|experiencia) como" + RoleComplement + ")?)";
         private const string SingleClauseTail = @"(?!.* (?:como|donde|mientras|sino|pues|quien(?:es)?|cuy[oa]s?)\b)"

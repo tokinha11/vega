@@ -33,6 +33,16 @@ internal static class MemoryTests
             + Run("comparison matches direct negation with optional first-person pronouns", () =>
                 ComparisonIs(MemoryMatch.PossibleContradiction, "Prefiero el té", "Yo no prefiero el té"))
             + Run("comparison finds direct negation of an employment role with an article", ComparisonRoleWithArticle)
+            + Run("comparison finds direct negation of electricista", () =>
+                ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como electricista", "No trabajo como electricista"))
+            + Run("comparison finds direct negation of cocinera", () =>
+                ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo un empleo como cocinera", "No tengo un empleo como cocinera"))
+            + Run("comparison finds direct negation of médico de atención primaria", () =>
+                ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como médico de atención primaria", "No trabajo como médico de atención primaria"))
+            + Run("comparison finds direct negation of desarrollador de software", () =>
+                ComparisonIs(MemoryMatch.PossibleContradiction, "Trabajo como desarrollador de software", "No trabajo como desarrollador de software"))
+            + Run("comparison rejects a manner clause after trabajo como", () =>
+                ComparisonIs(MemoryMatch.None, "Trabajo como mejor puedo", "No trabajo como mejor puedo"))
             + Run("comparison rejects manner clauses after an employment noun", () =>
                 ComparisonIs(MemoryMatch.None, "Tengo trabajo como exige la ley", "No tengo trabajo como exige la ley"))
             + Run("comparison rejects a finite clause after tengo un empleo como", () =>
@@ -45,7 +55,7 @@ internal static class MemoryTests
             + Run("confirmed resolution rejects stale reviews and invalid selections without writing", () => RejectedConfirmations(root))
             + Run("confirmed insert respects validation and capacity; replace works at capacity", () => ConfirmedLimits(root))
             + Run("confirmed merge rolls back an update and earlier delete if a later delete fails", () => FailedMerge(root));
-        Console.WriteLine("{0} passed, {1} failed", 25 - failed, failed);
+        Console.WriteLine("{0} passed, {1} failed", 30 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -75,6 +85,7 @@ internal static class MemoryTests
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo un empleo como traductora", "No tengo un empleo como traductora");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo un empleo como médico", "No tengo un empleo como médico");
         ComparisonIs(MemoryMatch.PossibleContradiction, "Tengo un empleo como médico de urgencias", "No tengo un empleo como médico de urgencias");
+        ComparisonIs(MemoryMatch.PossibleContradiction, "Yo tengo un empleo como traductora", "No tengo un empleo como traductora");
     }
 
     private static void ComparisonUnrelated()
