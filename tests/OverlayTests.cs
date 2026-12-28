@@ -22,8 +22,8 @@ internal static class OverlayTests
         scratch = args[0];
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var tests = new Action[] { OrbInvokesAndMoves, OrbCrossesMonitorEdges, OrbRestoresAndRecovers, OrbFallsBackWithoutStorage,
-            OrbFadesOutsideCursorProximity, OrbStaysBrightWithPanelOpen, OrbStaysBrightDuringMouseCapture,
-            OrbStaysBrightWhileGenerating, OrbBrightensForKeyboardMovement,
+            OrbStartsBrightAndResetsAfterHide, OrbFadesOutsideCursorProximity, OrbStaysBrightWithPanelOpen,
+            OrbStaysBrightDuringMouseCapture, OrbStaysBrightWhileGenerating, OrbBrightensAfterInteraction,
             IdleFoldRestoresPanelWithoutTakingFocus, IdleFoldRequiresContinuousInactivity,
             IdleFoldWaitsForReplyAndSpeech, IdleFoldLeavesExplicitControlsInCharge,
             KeyboardOpensAndFocusesPrompt, KeyboardLeavesScreenPickerAlone,
@@ -98,31 +98,68 @@ internal static class OverlayTests
         }, expand: false);
     }
 
+    private static void OrbStartsBrightAndResetsAfterHide()
+    {
+        WithIdleOverlay((w, step) =>
+        {
+            var art = Controls(w).OfType<Orb>().Single();
+            var prompt = Controls(w).OfType<TextBox>().Single();
+            Equal(1d, art.Opacity);
+            Equal(false, prompt.IsVisible);
+            step(14999, OutsideVega);
+            AssertOrbOpacity(art, 1);
+            step(15000, OutsideVega);
+            AssertOrbOpacity(art, .4);
+
+            w.Hide();
+            step(60000, OutsideVega);
+            Equal(false, w.IsVisible);
+            w.Show();
+            Equal(1d, art.Opacity);
+            Equal(false, prompt.IsVisible);
+            step(74999, OutsideVega);
+            AssertOrbOpacity(art, 1);
+            step(75000, OutsideVega);
+            AssertOrbOpacity(art, .4);
+        }, expand: false);
+    }
+
     private static void OrbFadesOutsideCursorProximity()
     {
-        Point? cursorScreenPosition = null;
-        WithOrb((w, art, button) =>
+        WithOrb((w, art, button, step) =>
         {
-            var far = art.PointToScreen(new Point(-115, -90));
-            cursorScreenPosition = far;
-            Equal(true, button.IsKeyboardFocused);
-            AssertOrbOpacity(art, .4);
             var near = art.PointToScreen(new Point(art.Width / 2, -3));
             Equal(false, new Rect(button.RenderSize).Contains(button.PointFromScreen(near)));
-            cursorScreenPosition = near;
+            step(14999, near);
+            step(29999, near);
             AssertOrbOpacity(art, 1);
-            cursorScreenPosition = far;
+            step(30000, OutsideVega);
+            step(44999, OutsideVega);
+            AssertOrbOpacity(art, 1);
+            step(45000, OutsideVega);
             AssertOrbOpacity(art, .4);
             Equal(true, button.IsKeyboardFocused);
-        }, () => cursorScreenPosition);
+
+            step(45001, near);
+            AssertOrbOpacity(art, 1);
+            step(45002, OutsideVega);
+            step(60001, null);
+            AssertOrbOpacity(art, 1);
+            step(60002, OutsideVega);
+            step(75001, OutsideVega);
+            AssertOrbOpacity(art, 1);
+            step(75002, OutsideVega);
+            AssertOrbOpacity(art, .4);
+        });
     }
 
     private static void OrbStaysBrightWithPanelOpen()
     {
-        WithOrb((w, art, button) =>
+        WithOrb((w, art, button, step) =>
         {
             var panel = Controls(w).OfType<Border>().Single(b => AutomationProperties.GetName(b) == "Consulta a Vega");
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            step(15000, OutsideVega);
             Equal(true, panel.IsVisible);
             AssertOrbOpacity(art, 1);
             for (DependencyObject node = panel; node != null; node = System.Windows.Media.VisualTreeHelper.GetParent(node))
@@ -132,61 +169,88 @@ internal static class OverlayTests
             }
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Equal(false, panel.IsVisible);
+            step(29999, OutsideVega);
+            AssertOrbOpacity(art, 1);
+            step(30000, OutsideVega);
             AssertOrbOpacity(art, .4);
         });
     }
 
     private static void OrbStaysBrightDuringMouseCapture()
     {
-        WithOrb((w, art, button) =>
+        WithOrb((w, art, button, step) =>
         {
+            step(15000, OutsideVega);
+            AssertOrbOpacity(art, .4);
             Equal(true, button.CaptureMouse());
+            step(30000, OutsideVega);
             AssertOrbOpacity(art, 1);
             button.ReleaseMouseCapture();
+            step(44999, OutsideVega);
+            AssertOrbOpacity(art, 1);
+            step(45000, OutsideVega);
             AssertOrbOpacity(art, .4);
         });
     }
 
     private static void OrbStaysBrightWhileGenerating()
     {
-        WithOrb((w, art, button) =>
+        WithOrb((w, art, button, step) =>
         {
-            AssertOrbOpacity(art, .4);
             Submit(w, "pregunta de prueba");
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Equal(false, Controls(w).OfType<TextBox>().Single().IsVisible);
+            step(15000, OutsideVega);
             AssertOrbOpacity(art, 1);
             LocalChat.Delta("respuesta de prueba");
             LocalChat.Completion.SetResult(true);
             Wait(() => SpeechSynthesizer.Spoken == "respuesta de prueba");
+            step(30000, OutsideVega);
             AssertOrbOpacity(art, 1);
             SpeechSynthesizer.Last.Complete();
+            Drain();
+            step(44999, OutsideVega);
+            AssertOrbOpacity(art, 1);
+            step(45000, OutsideVega);
             AssertOrbOpacity(art, .4);
         });
     }
 
-    private static void OrbBrightensForKeyboardMovement()
+    private static void OrbBrightensAfterInteraction()
     {
-        WithOrb((w, art, button) =>
+        WithOrb((w, art, button, step) =>
         {
+            step(15000, OutsideVega);
             AssertOrbOpacity(art, .4);
             MoveOrb(w, Key.Left);
             AssertOrbOpacity(art, 1);
+            step(29999, OutsideVega);
+            AssertOrbOpacity(art, 1);
+            w.InvokeFrom(new Point());
+            step(44998, OutsideVega);
+            AssertOrbOpacity(art, 1);
+            step(44999, OutsideVega);
+            AssertOrbOpacity(art, .4);
+
+            w.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, 120)
+                { RoutedEvent = Mouse.PreviewMouseWheelEvent });
+            AssertOrbOpacity(art, 1);
+            step(59998, OutsideVega);
+            AssertOrbOpacity(art, 1);
+            step(59999, OutsideVega);
             AssertOrbOpacity(art, .4);
         });
     }
 
-    private static void WithOrb(Action<Overlay, Orb, Button> test, Func<Point?> cursorScreenPosition = null)
+    private static void WithOrb(Action<Overlay, Orb, Button, Action<long, Point?>> test)
     {
-        WithOverlay(w =>
-        {
-            Drain();
-            test(w, Controls(w).OfType<Orb>().Single(), FindButton(w, "Orbe de Vega"));
-        }, expand: false, cursorScreenPosition: cursorScreenPosition);
+        WithIdleOverlay((w, step) =>
+            test(w, Controls(w).OfType<Orb>().Single(), FindButton(w, "Orbe de Vega"), step), expand: false);
     }
 
     private static void AssertOrbOpacity(Orb art, double expected)
     {
+        Equal(expected, (double)art.GetAnimationBaseValue(UIElement.OpacityProperty));
         var watch = System.Diagnostics.Stopwatch.StartNew();
         while (art.Opacity != expected && watch.ElapsedMilliseconds < 1000)
         {
@@ -385,9 +449,9 @@ internal static class OverlayTests
         return orb.PointToScreen(new Point(orb.Width / 2, orb.Height / 2));
     }
 
-    private static void WithIdleOverlay(Action<Overlay, Action<long, Point?>> test)
+    private static void WithIdleOverlay(Action<Overlay, Action<long, Point?>> test, bool expand = true)
     {
-        var cursor = (Point?)null;
+        Point? cursor = expand ? (Point?)null : OutsideVega;
         long now = 0;
         WithOverlay(w =>
         {
@@ -405,7 +469,7 @@ internal static class OverlayTests
                 finally { barrier.Stop(); }
                 Drain();
             });
-        }, cursorScreenPosition: () => cursor, idleMilliseconds: () => now);
+        }, expand: expand, cursorScreenPosition: () => cursor, idleMilliseconds: () => now);
     }
 
     private static readonly Rect PrimaryWork = new Rect(0, 0, 1000, 700);

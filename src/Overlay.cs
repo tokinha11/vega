@@ -107,13 +107,13 @@ namespace Vega
             Func<Window, bool, Task<string>> pickScreen = null, Func<Rect[]> workAreas = null, string positionPath = null,
             Func<Point?> cursorScreenPosition = null, Func<long> idleMilliseconds = null)
         {
-            orb = new Orb(cursorScreenPosition) { Width = DockWidth, Height = DockHeight };
             if (idleMilliseconds == null)
             {
                 var clock = Stopwatch.StartNew();
                 idleMilliseconds = () => clock.ElapsedMilliseconds;
             }
             this.idleMilliseconds = idleMilliseconds;
+            orb = new Orb(cursorScreenPosition, idleMilliseconds) { Width = DockWidth, Height = DockHeight };
             this.historyStore = historyStore;
             this.memoryStore = memoryStore ?? MemoryStore.ForCurrentUser;
             this.pickScreen = pickScreen ?? ScreenSelection.PickAsync;
@@ -301,9 +301,9 @@ namespace Vega
             chatIdleTimer.Tick += delegate { SampleChatIdle(); };
             PreviewMouseMove += delegate { SampleChatIdle(); };
             MouseLeave += delegate { SampleChatIdle(); };
-            PreviewMouseDown += delegate { idleOrHoverSince = null; };
-            PreviewMouseUp += delegate { idleOrHoverSince = null; };
-            PreviewMouseWheel += delegate { idleOrHoverSince = null; };
+            PreviewMouseDown += delegate { NoteInteraction(); };
+            PreviewMouseUp += delegate { NoteInteraction(); };
+            PreviewMouseWheel += delegate { NoteInteraction(); };
             IsVisibleChanged += delegate
             {
                 idleOrHoverSince = null;
@@ -345,7 +345,7 @@ namespace Vega
         public void InvokeFrom(Point tray)
         {
             if (pickingScreen) return;
-            idleOrHoverSince = null;
+            NoteInteraction();
             if (!IsVisible)
             {
                 SetState("idle", IdleLabel);
@@ -488,9 +488,15 @@ namespace Vega
             Dismiss();
         }
 
-        private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+        private void NoteInteraction()
         {
             idleOrHoverSince = null;
+            orb.NoteInteraction();
+        }
+
+        private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            NoteInteraction();
             if (e.Key == Key.Escape)
             {
                 e.Handled = true;
@@ -516,7 +522,6 @@ namespace Vega
                 default: return;
             }
             e.Handled = true;
-            orb.ShowKeyboardFeedback();
             var areas = workAreas();
             Rect work;
             var origin = DockOrigin(areas, out work);
