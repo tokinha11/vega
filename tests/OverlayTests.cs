@@ -22,6 +22,10 @@ internal static class OverlayTests
         scratch = args[0];
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var tests = new Action[] { OrbInvokesAndMoves, OrbCrossesMonitorEdges, OrbRestoresAndRecovers, OrbFallsBackWithoutStorage,
+            OrbFadesOutsideCursorProximity, OrbStaysBrightWithPanelOpen, OrbStaysBrightDuringMouseCapture,
+            OrbStaysBrightWhileGenerating, OrbBrightensForKeyboardMovement,
+            IdleFoldRestoresPanelWithoutTakingFocus, IdleFoldRequiresContinuousInactivity,
+            IdleFoldWaitsForReplyAndSpeech, IdleFoldLeavesExplicitControlsInCharge,
             KeyboardOpensAndFocusesPrompt, KeyboardLeavesScreenPickerAlone,
             HistoryResumeRevealsPanel, ScreenContextPreview, ReviewedTextIsSingleUse, FoldedChatErrorReopensPanel,
             StreamAndDismiss, StopAndReplace, SpeakAndReplay, BlankModel, SettingsError,
@@ -92,6 +96,316 @@ internal static class OverlayTests
             Equal("borrador", input.Text);
             Equal(0, LocalChat.Calls);
         }, expand: false);
+    }
+
+    private static void OrbFadesOutsideCursorProximity()
+    {
+        Point? cursorScreenPosition = null;
+        WithOrb((w, art, button) =>
+        {
+            var far = art.PointToScreen(new Point(-115, -90));
+            cursorScreenPosition = far;
+            Equal(true, button.IsKeyboardFocused);
+            AssertOrbOpacity(art, .4);
+            var near = art.PointToScreen(new Point(art.Width / 2, -3));
+            Equal(false, new Rect(button.RenderSize).Contains(button.PointFromScreen(near)));
+            cursorScreenPosition = near;
+            AssertOrbOpacity(art, 1);
+            cursorScreenPosition = far;
+            AssertOrbOpacity(art, .4);
+            Equal(true, button.IsKeyboardFocused);
+        }, () => cursorScreenPosition);
+    }
+
+    private static void OrbStaysBrightWithPanelOpen()
+    {
+        WithOrb((w, art, button) =>
+        {
+            var panel = Controls(w).OfType<Border>().Single(b => AutomationProperties.GetName(b) == "Consulta a Vega");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, panel.IsVisible);
+            AssertOrbOpacity(art, 1);
+            for (DependencyObject node = panel; node != null; node = System.Windows.Media.VisualTreeHelper.GetParent(node))
+            {
+                var element = node as UIElement;
+                if (element != null) Equal(1d, element.Opacity);
+            }
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, panel.IsVisible);
+            AssertOrbOpacity(art, .4);
+        });
+    }
+
+    private static void OrbStaysBrightDuringMouseCapture()
+    {
+        WithOrb((w, art, button) =>
+        {
+            Equal(true, button.CaptureMouse());
+            AssertOrbOpacity(art, 1);
+            button.ReleaseMouseCapture();
+            AssertOrbOpacity(art, .4);
+        });
+    }
+
+    private static void OrbStaysBrightWhileGenerating()
+    {
+        WithOrb((w, art, button) =>
+        {
+            AssertOrbOpacity(art, .4);
+            Submit(w, "pregunta de prueba");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, Controls(w).OfType<TextBox>().Single().IsVisible);
+            AssertOrbOpacity(art, 1);
+            LocalChat.Delta("respuesta de prueba");
+            LocalChat.Completion.SetResult(true);
+            Wait(() => SpeechSynthesizer.Spoken == "respuesta de prueba");
+            AssertOrbOpacity(art, 1);
+            SpeechSynthesizer.Last.Complete();
+            AssertOrbOpacity(art, .4);
+        });
+    }
+
+    private static void OrbBrightensForKeyboardMovement()
+    {
+        WithOrb((w, art, button) =>
+        {
+            AssertOrbOpacity(art, .4);
+            MoveOrb(w, Key.Left);
+            AssertOrbOpacity(art, 1);
+            AssertOrbOpacity(art, .4);
+        });
+    }
+
+    private static void WithOrb(Action<Overlay, Orb, Button> test, Func<Point?> cursorScreenPosition = null)
+    {
+        WithOverlay(w =>
+        {
+            Drain();
+            test(w, Controls(w).OfType<Orb>().Single(), FindButton(w, "Orbe de Vega"));
+        }, expand: false, cursorScreenPosition: cursorScreenPosition);
+    }
+
+    private static void AssertOrbOpacity(Orb art, double expected)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (art.Opacity != expected && watch.ElapsedMilliseconds < 1000)
+        {
+            Drain();
+            Thread.Sleep(1);
+        }
+        Equal(expected, art.Opacity);
+    }
+
+    private static void IdleFoldRestoresPanelWithoutTakingFocus()
+    {
+        WithIdleOverlay((w, step) =>
+        {
+            var prompt = Controls(w).OfType<TextBox>().Single();
+            string reply = "inicio" + new string('\n', 100) + "final";
+            Submit(w, "pregunta original");
+            LocalChat.Delta(reply);
+            LocalChat.Completion.SetResult(true);
+            Wait(() => SpeechSynthesizer.Spoken == reply);
+            SpeechSynthesizer.Last.Complete();
+            Drain();
+            var viewer = Controls(w).OfType<ScrollViewer>().Single(v => v.IsVisible &&
+                v.VerticalScrollBarVisibility == ScrollBarVisibility.Auto);
+            viewer.ScrollToVerticalOffset(92);
+            Wait(() => viewer.VerticalOffset == 92);
+            prompt.Text = "borrador";
+
+            var otherInput = new TextBox();
+            var other = new Window { Width = 180, Height = 90, ShowInTaskbar = false, Content = otherInput };
+            try
+            {
+                other.Show();
+                other.Activate();
+                Keyboard.Focus(otherInput);
+                Equal(true, otherInput.IsKeyboardFocused);
+                Equal(false, w.IsActive);
+
+                step(0, OutsideVega);
+                step(59999, OutsideVega);
+                Equal(true, prompt.IsVisible);
+                step(60000, OutsideVega);
+                Equal(false, prompt.IsVisible);
+                Equal(true, w.IsVisible);
+                Equal("borrador", prompt.Text);
+                Equal(1, LocalChat.Calls);
+
+                var orb = Controls(w).OfType<Orb>().Single();
+                var ring = orb.PointToScreen(new Point(orb.Width / 2, orb.Height * .12));
+                var sphere = OrbCenter(w);
+                step(61000, ring);
+                step(62000, ring);
+                Equal(false, prompt.IsVisible);
+                step(62500, sphere);
+                step(62799, sphere);
+                Equal(false, prompt.IsVisible);
+                step(62800, ring);
+                Equal(false, prompt.IsVisible);
+                step(63000, sphere);
+                step(63299, sphere);
+                Equal(false, prompt.IsVisible);
+                step(63300, sphere);
+                Equal(true, prompt.IsVisible);
+                Equal(true, otherInput.IsKeyboardFocused);
+                Equal(false, w.IsActive);
+                Equal("borrador", prompt.Text);
+                Equal(true, VisibleText(w, reply));
+                Equal(92d, viewer.VerticalOffset);
+                Equal(1, LocalChat.Calls);
+            }
+            finally { other.Close(); }
+
+            Submit(w, "seguimiento");
+            Equal(2, LocalChat.Calls);
+            Equal(1, LocalChat.History.Length);
+            Equal(Tuple.Create("pregunta original", reply), LocalChat.History[0]);
+        });
+    }
+
+    private static void IdleFoldRequiresContinuousInactivity()
+    {
+        WithIdleOverlay((w, step) =>
+        {
+            var prompt = Controls(w).OfType<TextBox>().Single();
+            var panel = Controls(w).OfType<Border>().Single(b => AutomationProperties.GetName(b) == "Consulta a Vega");
+            var insidePanel = panel.PointToScreen(new Point(8, 8));
+            step(0, OutsideVega);
+            step(59999, insidePanel);
+            step(120000, insidePanel);
+            Equal(true, prompt.IsVisible);
+            step(120001, OutsideVega);
+            step(180000, OrbCenter(w));
+            step(240000, OrbCenter(w));
+            Equal(true, prompt.IsVisible);
+            step(240001, OutsideVega);
+            step(300000, OutsideVega);
+            prompt.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.A)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            step(300001, OutsideVega);
+            Equal(true, prompt.IsVisible);
+            step(360000, OutsideVega);
+            Equal(true, prompt.IsVisible);
+
+            w.Hide();
+            step(420000, null);
+            Equal(false, w.IsVisible);
+            w.Show();
+            Equal(true, prompt.IsVisible);
+            step(420001, OutsideVega);
+            step(480000, OutsideVega);
+            Equal(true, prompt.IsVisible);
+            step(480001, OutsideVega);
+            Equal(false, prompt.IsVisible);
+        });
+    }
+
+    private static void IdleFoldWaitsForReplyAndSpeech()
+    {
+        WithIdleOverlay((w, step) =>
+        {
+            var prompt = Controls(w).OfType<TextBox>().Single();
+            step(0, OutsideVega);
+            step(59999, OutsideVega);
+            Submit(w, "pregunta");
+            step(60000, OutsideVega);
+            step(120000, OutsideVega);
+            Equal(true, prompt.IsVisible);
+            Equal(false, LocalChat.Token.IsCancellationRequested);
+            LocalChat.Delta("respuesta");
+            LocalChat.Completion.SetResult(true);
+            Wait(() => SpeechSynthesizer.Spoken == "respuesta");
+            step(180000, OutsideVega);
+            step(240000, OutsideVega);
+            Equal(true, prompt.IsVisible);
+            SpeechSynthesizer.Last.Complete();
+            Drain();
+            step(240001, OutsideVega);
+            step(300000, OutsideVega);
+            Equal(true, prompt.IsVisible);
+            step(300001, OutsideVega);
+            Equal(false, prompt.IsVisible);
+            step(300002, OrbCenter(w));
+            step(300302, OrbCenter(w));
+            Equal(true, VisibleText(w, "respuesta"));
+        });
+    }
+
+    private static void IdleFoldLeavesExplicitControlsInCharge()
+    {
+        WithIdleOverlay((w, step) =>
+        {
+            var prompt = Controls(w).OfType<TextBox>().Single();
+            var orb = FindButton(w, "Orbe de Vega");
+            prompt.Text = "borrador";
+            orb.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            step(0, OrbCenter(w));
+            step(60000, OrbCenter(w));
+            Equal(false, prompt.IsVisible);
+            w.InvokeFromHotkey(new Point());
+            Equal(true, prompt.IsKeyboardFocused);
+
+            step(60001, OutsideVega);
+            step(120001, OutsideVega);
+            Equal(false, prompt.IsVisible);
+            orb.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, prompt.IsVisible);
+            Equal(true, prompt.IsKeyboardFocused);
+            orb.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            step(120002, OrbCenter(w));
+            step(120302, OrbCenter(w));
+            Equal(false, prompt.IsVisible);
+
+            w.InvokeFromHotkey(new Point());
+            step(120303, OutsideVega);
+            step(180303, OutsideVega);
+            Equal(false, prompt.IsVisible);
+            var sphere = OrbCenter(w);
+            w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            step(180304, sphere);
+            step(240304, sphere);
+            Equal(false, w.IsVisible);
+            w.InvokeFrom(new Point());
+            step(240305, OrbCenter(w));
+            step(240605, OrbCenter(w));
+            Equal(false, prompt.IsVisible);
+            Equal("borrador", prompt.Text);
+            Equal(0, LocalChat.Calls);
+        });
+    }
+
+    private static readonly Point OutsideVega = new Point(-100000, -100000);
+
+    private static Point OrbCenter(Overlay w)
+    {
+        var orb = Controls(w).OfType<Orb>().Single();
+        return orb.PointToScreen(new Point(orb.Width / 2, orb.Height / 2));
+    }
+
+    private static void WithIdleOverlay(Action<Overlay, Action<long, Point?>> test)
+    {
+        var cursor = (Point?)null;
+        long now = 0;
+        WithOverlay(w =>
+        {
+            Drain();
+            test(w, (milliseconds, position) =>
+            {
+                now = milliseconds;
+                cursor = position;
+                // Let the real dispatcher sample the injected pointer; the deadline uses only the fake clock.
+                bool sampled = false;
+                var barrier = new DispatcherTimer(DispatcherPriority.ContextIdle) { Interval = TimeSpan.FromMilliseconds(80) };
+                barrier.Tick += delegate { sampled = true; barrier.Stop(); };
+                barrier.Start();
+                try { Wait(() => sampled); }
+                finally { barrier.Stop(); }
+                Drain();
+            });
+        }, cursorScreenPosition: () => cursor, idleMilliseconds: () => now);
     }
 
     private static readonly Rect PrimaryWork = new Rect(0, 0, 1000, 700);
@@ -1880,7 +2194,8 @@ internal static class OverlayTests
 
     private static void WithOverlay(Action<Overlay> test, HistoryStore historyStore = null, Func<MemoryStore> memoryStore = null,
         bool expand = true, Func<Window, bool, Task<string>> pickScreen = null,
-        Func<Rect[]> workAreas = null, string positionPath = null)
+        Func<Rect[]> workAreas = null, string positionPath = null, Func<Point?> cursorScreenPosition = null,
+        Func<long> idleMilliseconds = null)
     {
         LocalChat.Question = null;
         LocalChat.ScreenText = null;
@@ -1893,7 +2208,8 @@ internal static class OverlayTests
         SettingsStore.Current = new ChatSettings("Nova", "Breve", ChatProvider.Ollama, "magnitude:small", "local:small");
         historyStore = historyStore ?? new HistoryStore(Path.Combine(scratch, "unused", "history.sqlite3"));
         var w = new Overlay(historyStore, memoryStore ?? (() => { throw new Exception("Unexpected personal memory store access"); }),
-            pickScreen ?? ((window, mode) => { throw new Exception("Unexpected screen selection"); }), workAreas, positionPath);
+            pickScreen ?? ((window, mode) => { throw new Exception("Unexpected screen selection"); }), workAreas, positionPath,
+            cursorScreenPosition ?? (() => null), idleMilliseconds);
         try
         {
             w.InvokeFrom(new Point(0, 0));

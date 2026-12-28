@@ -18,6 +18,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using System.Xml;
 using IOException = System.IO.IOException;
 
@@ -34,6 +35,7 @@ namespace Vega
         private const double DockHeight = DockWidth * 730 / 848;
         private const double DragThreshold = 5;
         private const int SearchBudgetMs = 300;
+        private const int FoldAfterMs = 60000, RestoreAfterMs = 300;
         private static readonly Size DockSize = new Size(DockWidth, DockHeight);
 
         private static readonly Brush Ink = BrushOf("#EDF5FF");
@@ -44,8 +46,13 @@ namespace Vega
 
         private readonly Canvas canvas = new Canvas();
         private readonly Canvas dock = new Canvas { Width = DockWidth, Height = DockHeight };
-        private readonly Orb orb = new Orb { Width = DockWidth, Height = DockHeight };
+        private readonly Orb orb;
         private readonly Button orbButton;
+        private readonly Func<long> idleMilliseconds;
+        private readonly DispatcherTimer chatIdleTimer = new DispatcherTimer(DispatcherPriority.Background)
+            { Interval = TimeSpan.FromMilliseconds(50) };
+        private bool autoFolded;
+        private long? idleOrHoverSince;
         private readonly StackPanel lower = new StackPanel();
         private readonly Border panel;
         private readonly Brush fieldBackground = BrushOf("#101927");
@@ -97,8 +104,16 @@ namespace Vega
         public Overlay() : this(null, positionPath: OrbPositionStore.CurrentUserPath()) { }
 
         internal Overlay(HistoryStore historyStore, Func<MemoryStore> memoryStore = null,
-            Func<Window, bool, Task<string>> pickScreen = null, Func<Rect[]> workAreas = null, string positionPath = null)
+            Func<Window, bool, Task<string>> pickScreen = null, Func<Rect[]> workAreas = null, string positionPath = null,
+            Func<Point?> cursorScreenPosition = null, Func<long> idleMilliseconds = null)
         {
+            orb = new Orb(cursorScreenPosition) { Width = DockWidth, Height = DockHeight };
+            if (idleMilliseconds == null)
+            {
+                var clock = Stopwatch.StartNew();
+                idleMilliseconds = () => clock.ElapsedMilliseconds;
+            }
+            this.idleMilliseconds = idleMilliseconds;
             this.historyStore = historyStore;
             this.memoryStore = memoryStore ?? MemoryStore.ForCurrentUser;
             this.pickScreen = pickScreen ?? ScreenSelection.PickAsync;
@@ -131,6 +146,7 @@ namespace Vega
             orbButton.PreviewMouseMove += MoveDrag;
             orbButton.PreviewMouseLeftButtonUp += EndDrag;
             orbButton.LostMouseCapture += delegate { CancelDrag(); };
+            orbButton.IsMouseCapturedChanged += delegate { RefreshOrbInteraction(); };
 
             var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Height = 23,
                 Margin = new Thickness(0, 7, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
@@ -279,8 +295,21 @@ namespace Vega
             panel = Glass(viewport, 19, new Thickness(14));
             AutomationProperties.SetName(panel, "Consulta a Vega");
             panel.Visibility = Visibility.Collapsed;
+            panel.IsVisibleChanged += delegate { RefreshOrbInteraction(); };
             canvas.Children.Add(panel);
             canvas.Children.Add(dock);
+            chatIdleTimer.Tick += delegate { SampleChatIdle(); };
+            PreviewMouseMove += delegate { SampleChatIdle(); };
+            MouseLeave += delegate { SampleChatIdle(); };
+            PreviewMouseDown += delegate { idleOrHoverSince = null; };
+            PreviewMouseUp += delegate { idleOrHoverSince = null; };
+            PreviewMouseWheel += delegate { idleOrHoverSince = null; };
+            IsVisibleChanged += delegate
+            {
+                idleOrHoverSince = null;
+                if (!IsVisible) autoFolded = false;
+                UpdateChatIdleTimer();
+            };
             SetState("idle", IdleLabel);
         }
 
@@ -316,6 +345,7 @@ namespace Vega
         public void InvokeFrom(Point tray)
         {
             if (pickingScreen) return;
+            idleOrHoverSince = null;
             if (!IsVisible)
             {
                 SetState("idle", IdleLabel);
@@ -460,6 +490,7 @@ namespace Vega
 
         private void OnPreviewKeyDown(object sender, KeyEventArgs e)
         {
+            idleOrHoverSince = null;
             if (e.Key == Key.Escape)
             {
                 e.Handled = true;
@@ -485,6 +516,7 @@ namespace Vega
                 default: return;
             }
             e.Handled = true;
+            orb.ShowKeyboardFeedback();
             var areas = workAreas();
             Rect work;
             var origin = DockOrigin(areas, out work);
@@ -543,9 +575,48 @@ namespace Vega
             return target.TransformFromDevice.Transform(orbButton.PointToScreen(e.GetPosition(orbButton)));
         }
 
-        private void SetPanelOpen(bool open, bool focus)
+        private void RefreshOrbInteraction()
         {
+            orb.SetInteracting(panel.IsVisible || orbButton.IsMouseCaptured);
+        }
+
+        private void UpdateChatIdleTimer()
+        {
+            // On Show, the window's visibility notification can precede its children's.
+            chatIdleTimer.IsEnabled = IsVisible && (autoFolded || panel.Visibility == Visibility.Visible);
+        }
+
+        private void SampleChatIdle()
+        {
+            // Losing the pointer sample, entering Vega, or leaving the sphere breaks continuity.
+            if (!IsVisible || (!autoFolded && !panel.IsVisible) || IsMouseCaptureWithin ||
+                pickingScreen || request != null || speech != null)
+            {
+                idleOrHoverSince = null;
+                return;
+            }
+
+            Point? cursor = orb.CursorScreenPosition;
+            if (!cursor.HasValue || (autoFolded ? !orb.ContainsSphere(cursor.Value) :
+                new Rect(panel.RenderSize).Contains(panel.PointFromScreen(cursor.Value)) ||
+                new Rect(dock.RenderSize).Contains(dock.PointFromScreen(cursor.Value))))
+            {
+                idleOrHoverSince = null;
+                return;
+            }
+
+            long now = idleMilliseconds();
+            if (!idleOrHoverSince.HasValue) idleOrHoverSince = now;
+            if (now - idleOrHoverSince.Value >= (autoFolded ? RestoreAfterMs : FoldAfterMs))
+                SetPanelOpen(autoFolded, false, autoFold: !autoFolded);
+        }
+
+        private void SetPanelOpen(bool open, bool focus, bool autoFold = false)
+        {
+            idleOrHoverSince = null;
+            autoFolded = autoFold;
             panel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            UpdateChatIdleTimer();
             AutomationProperties.SetItemStatus(orbButton, open ? "Consulta abierta" : "Consulta plegada");
             if (!IsVisible) return;
             Place();
@@ -636,6 +707,7 @@ namespace Vega
         private async void SelectContext(bool selectText)
         {
             if (pickingScreen || request != null || speech != null) return;
+            idleOrHoverSince = null;
             pickingScreen = keepScreenSelection = true;
             ClearContextError();
             UpdateContextControls();
@@ -1023,6 +1095,7 @@ namespace Vega
 
         private void SetState(string name, string label)
         {
+            idleOrHoverSince = null;
             orb.SetState(name);
             status.Text = label.ToUpperInvariant();
             bool busy = name == "thinking" || name == "speaking";

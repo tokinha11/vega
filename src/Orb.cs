@@ -1,24 +1,36 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace Vega
 {
     internal sealed class Orb : Viewbox
     {
+        private const double RestingOpacity = .4;
+        private const double ProximityRadius = R * 1.75;
         private readonly Scene scene = new Scene();
-        private bool animating;
+        private readonly Func<Point?> cursorScreenPosition;
+        private readonly DispatcherTimer proximityTimer = new DispatcherTimer(DispatcherPriority.Background)
+            { Interval = TimeSpan.FromMilliseconds(50) };
+        private bool animating, interacting;
+        private long keyboardFeedbackUntil;
 
-        public Orb()
+        public Orb(Func<Point?> cursorScreenPosition)
         {
+            this.cursorScreenPosition = cursorScreenPosition ?? ReadCursorScreenPosition;
             IsHitTestVisible = false;
             Stretch = Stretch.Uniform;
+            Opacity = RestingOpacity;
             Child = scene;
+            proximityTimer.Tick += (sender, args) => RefreshOpacity();
             Loaded += (sender, args) =>
             {
                 SystemParameters.StaticPropertyChanged += MotionChanged;
@@ -36,7 +48,69 @@ namespace Vega
         {
             // Ready has no active work; restore the resting glass.
             scene.SetMode(state == "listening" ? 1 : state == "thinking" ? 2 : state == "speaking" ? 3 : 0);
+            RefreshOpacity();
         }
+
+        public void SetInteracting(bool value)
+        {
+            interacting = value;
+            RefreshOpacity();
+        }
+
+        public void ShowKeyboardFeedback()
+        {
+            // Focus can remain on the orb after a key press; only the action keeps it bright.
+            keyboardFeedbackUntil = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 3;
+            RefreshOpacity();
+        }
+
+        private void RefreshOpacity()
+        {
+            if (!IsLoaded || !IsVisible) return;
+
+            double target = interacting || scene.IsActive || Stopwatch.GetTimestamp() < keyboardFeedbackUntil ||
+                IsCursorNear() ? 1 : RestingOpacity;
+            bool motion = SystemParameters.ClientAreaAnimation;
+            if ((double)GetAnimationBaseValue(OpacityProperty) == target && (motion || Opacity == target)) return;
+
+            double from = Opacity;
+            Opacity = target;
+            BeginAnimation(OpacityProperty, motion && from != target
+                ? new DoubleAnimation(from, target, TimeSpan.FromMilliseconds(160)) { FillBehavior = FillBehavior.Stop }
+                : null);
+        }
+
+        public Point? CursorScreenPosition { get { return cursorScreenPosition(); } }
+
+        public bool ContainsSphere(Point cursor)
+        {
+            return IsWithinRadius(cursor, R);
+        }
+
+        private bool IsCursorNear()
+        {
+            Point? cursor = CursorScreenPosition;
+            return cursor.HasValue && IsWithinRadius(cursor.Value, ProximityRadius);
+        }
+
+        private bool IsWithinRadius(Point cursor, double radius)
+        {
+            if (PresentationSource.FromVisual(scene) == null) return false;
+            Vector offset = scene.PointFromScreen(cursor) - Center;
+            return offset.LengthSquared <= radius * radius;
+        }
+
+        private static Point? ReadCursorScreenPosition()
+        {
+            CursorPoint cursor;
+            return GetCursorPos(out cursor) ? new Point(cursor.X, cursor.Y) : (Point?)null;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct CursorPoint { public int X, Y; }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out CursorPoint point);
 
         private void MotionChanged(object sender, PropertyChangedEventArgs args)
         {
@@ -46,7 +120,16 @@ namespace Vega
 
         private void RefreshMotion(bool loaded = true)
         {
-            bool motion = loaded && IsLoaded && IsVisible && SystemParameters.ClientAreaAnimation;
+            bool visible = loaded && IsLoaded && IsVisible;
+            bool motion = visible && SystemParameters.ClientAreaAnimation;
+            // Use the art's rendering callback normally, and sample only while visible in reduced-motion mode.
+            proximityTimer.IsEnabled = visible && !motion;
+            if (visible) RefreshOpacity();
+            else
+            {
+                keyboardFeedbackUntil = 0;
+                BeginAnimation(OpacityProperty, null);
+            }
             if (motion == animating)
             {
                 if (!motion && loaded && IsVisible)
@@ -64,6 +147,7 @@ namespace Vega
 
         private void RenderFrame(object sender, EventArgs args)
         {
+            RefreshOpacity();
             scene.Advance(((RenderingEventArgs)args).RenderingTime);
         }
 
@@ -128,6 +212,8 @@ namespace Vega
                 base.OnRender(context);
                 Draw();
             }
+
+            public bool IsActive { get { return mode != 0; } }
 
             public void SetMode(int value)
             {
