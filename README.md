@@ -14,10 +14,11 @@ Requires 64-bit Windows with .NET Framework 4.8, WPF and System.Speech. No packa
 Start Magnitude or Ollama and download a local chat model. Vega does not install models or switch engines automatically. To find the ID, check `data[].id` at `http://127.0.0.1:10100/inference/v1/models` for Magnitude or run `ollama list` for Ollama. An empty list means no model is available yet.
 
 - Right-click the tray icon and choose **Configuración…**. Set the assistant's name and response style, choose **Magnitude** or **Ollama**, and enter the exact model ID for each engine. You can leave an ID blank during download. **Guardar** stores the preferences for your Windows account in `%LOCALAPPDATA%\Vega\settings.xml`; **Cancelar** discards your edits.
-- Press **Ctrl + Shift + Space** or click the Vega tray icon to show the overlay. If the shortcut is already taken, use the tray icon.
-- Click the orb to open or fold the question panel. Drag the orb or focus it and use the arrow keys to move it. It starts at the bottom right and remembers its position while Vega runs.
+- Press **Ctrl + Shift + Space** to open the question panel with the cursor in the input field. If the shortcut is already taken, click the Vega tray icon and then click the orb to open the panel. On startup and from the tray, Vega shows the orb without automatically opening the panel.
+- Click the orb to open or fold the question panel. Drag it to any monitor, or focus it and press an arrow again at the edge to move to the next monitor in that direction. The panel opens on the orb's monitor.
+- Vega remembers the orb's last position between sessions in `%LOCALAPPDATA%\Vega\orb-position.txt`. If the display layout changes, Vega moves the orb into a visible work area. If no valid position is saved, the orb starts at the bottom right of the primary monitor.
 - Type a question and press **Enter**. Vega sends your configured identity, recent completed turns, and your new question to the selected local engine. Answers stream into the overlay. Voice input is not supported.
-- Press **Esc** to cancel and hide Vega without losing completed turns. Right-click the tray icon and choose **Nueva conversación** to clear the conversation and draft, or **Salir de Vega** to exit.
+- While Vega is generating, press **Esc** to stop and keep the partial answer visible. Release **Esc** and press it again to hide Vega. If no request is active, **Esc** hides Vega immediately. Completed turns are preserved. Right-click the tray icon and choose **Nueva conversación** to clear the conversation and draft, or **Salir de Vega** to exit.
 
 ### Ask about a screen region
 
@@ -71,4 +72,4 @@ The active context sent to the model retains up to 8 completed question–answer
 
 Saving a different active engine or model starts a fresh conversation, even if you switch back before asking again. Vega also checks for changes to the active engine or model before each question.
 
-Vega connects to loopback only (Magnitude `10100/inference/v1`, Ollama `11434/v1`). Use a trusted local server and a downloaded model, not a cloud alias. Before sending a question to Ollama, Vega sends just the model ID to `/api/show` and stops if the metadata indicates a remote model or cannot confirm a local one. Vega rejects explicit `:cloud` and `-cloud` suffixes. The first request can take longer while the engine loads the model. Use **Detener** to cancel, or **Esc** to cancel and hide the window.
+Vega connects to loopback only (Magnitude `10100/inference/v1`, Ollama `11434/v1`). Use a trusted local server and a downloaded model, not a cloud alias. Before sending a question to Ollama, Vega sends just the model ID to `/api/show` and stops if the metadata indicates a remote model or cannot confirm a local one. Vega rejects explicit `:cloud` and `-cloud` suffixes. The first request can take longer while the engine loads the model. Use **Detener** or **Esc** to stop generation and keep the partial answer visible.

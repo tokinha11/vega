@@ -80,7 +80,7 @@ namespace Vega
             var handle = new WindowInteropHelper(overlay).EnsureHandle();
             var source = HwndSource.FromHwnd(handle);
             HistoryWindow history = null;
-            // Keyboard activation has no pointer location. Use the primary notification area.
+            // Startup and the tray menu use the primary notification area.
             Action invoke = delegate {
                 if (history != null) history.Close();
                 var work = SystemParameters.WorkArea;
@@ -89,7 +89,9 @@ namespace Vega
             source.AddHook(delegate(IntPtr window, int message, IntPtr id, IntPtr data, ref bool handled) {
                 if (message == WmHotkey && id.ToInt32() == HotkeyId)
                 {
-                    invoke();
+                    if (history != null) history.Close();
+                    var work = SystemParameters.WorkArea;
+                    overlay.InvokeFromHotkey(new Point(work.Right - 110, work.Bottom + 18));
                     handled = true;
                 }
                 return IntPtr.Zero;

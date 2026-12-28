@@ -13,6 +13,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -33,6 +34,7 @@ namespace Vega
         private const double DockHeight = DockWidth * 730 / 848;
         private const double DragThreshold = 5;
         private const int SearchBudgetMs = 300;
+        private static readonly Size DockSize = new Size(DockWidth, DockHeight);
 
         private static readonly Brush Ink = BrushOf("#EDF5FF");
         private static readonly Brush Muted = BrushOf("#B7C8E5");
@@ -55,6 +57,8 @@ namespace Vega
         private readonly Func<Window, bool, Task<string>> pickScreen;
         private string screenContext;
         private bool pickingScreen, keepScreenSelection;
+        private readonly OrbPositionStore positionStore;
+        private readonly Func<Rect[]> workAreas;
         private Point? dockPosition, pointerStart;
         private Point dragOrigin;
         private bool dragging;
@@ -90,14 +94,17 @@ namespace Vega
         private CancellationTokenSource request;
         private SpeechSynthesizer speech;
 
-        public Overlay() : this(null) { }
+        public Overlay() : this(null, positionPath: OrbPositionStore.CurrentUserPath()) { }
 
         internal Overlay(HistoryStore historyStore, Func<MemoryStore> memoryStore = null,
-            Func<Window, bool, Task<string>> pickScreen = null)
+            Func<Window, bool, Task<string>> pickScreen = null, Func<Rect[]> workAreas = null, string positionPath = null)
         {
             this.historyStore = historyStore;
             this.memoryStore = memoryStore ?? MemoryStore.ForCurrentUser;
             this.pickScreen = pickScreen ?? ScreenSelection.PickAsync;
+            this.workAreas = workAreas ?? MonitorWorkAreas;
+            positionStore = new OrbPositionStore(positionPath);
+            dockPosition = positionStore.Load();
             Title = "Vega";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -277,6 +284,35 @@ namespace Vega
             SetState("idle", IdleLabel);
         }
 
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(OnDisplayMessage);
+        }
+
+        private IntPtr OnDisplayMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int DisplayChange = 0x007E, SettingChange = 0x001A, SetWorkArea = 0x002F;
+            if (message == DisplayChange || (message == SettingChange && wParam.ToInt64() == SetWorkArea))
+            {
+                // Reflow after WPF and Windows have processed the display notification.
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (PresentationSource.FromVisual(this) == null) return;
+                    CancelDrag();
+                    Place();
+                }));
+            }
+            return IntPtr.Zero;
+        }
+
+        private Rect[] MonitorWorkAreas()
+        {
+            var handle = new WindowInteropHelper(this).EnsureHandle();
+            var source = HwndSource.FromHwnd(handle);
+            return OrbPlacement.WorkAreas(source.CompositionTarget.TransformFromDevice);
+        }
+
         public void InvokeFrom(Point tray)
         {
             if (pickingScreen) return;
@@ -288,6 +324,13 @@ namespace Vega
             }
             Activate();
             Keyboard.Focus(panel.Visibility == Visibility.Visible ? (IInputElement)prompt : orbButton);
+        }
+
+        public void InvokeFromHotkey(Point tray)
+        {
+            if (pickingScreen) return;
+            if (panel.Visibility != Visibility.Visible) SetPanelOpen(true, false);
+            InvokeFrom(tray);
         }
 
         public void Dismiss()
@@ -420,7 +463,13 @@ namespace Vega
             if (e.Key == Key.Escape)
             {
                 e.Handled = true;
-                Dismiss();
+                if (e.IsRepeat) return;
+                if (request != null)
+                {
+                    Stop();
+                    SetState("ready", "Respuesta detenida");
+                }
+                else Dismiss();
                 return;
             }
             if (!orbButton.IsKeyboardFocusWithin && e.OriginalSource != orbButton) return;
@@ -436,7 +485,11 @@ namespace Vega
                 default: return;
             }
             e.Handled = true;
-            MoveDock(DockOrigin(SystemParameters.WorkArea) + offset);
+            var areas = workAreas();
+            Rect work;
+            var origin = DockOrigin(areas, out work);
+            var moved = OrbPlacement.Step(origin, offset, work, areas, DockSize);
+            if (moved != origin) MoveDock(moved, areas, true);
         }
 
         private void StartDrag(object sender, MouseButtonEventArgs e)
@@ -445,7 +498,8 @@ namespace Vega
             Keyboard.Focus(orbButton);
             if (!orbButton.CaptureMouse()) return;
             pointerStart = PointerPosition(e);
-            dragOrigin = DockOrigin(SystemParameters.WorkArea);
+            Rect work;
+            dragOrigin = DockOrigin(workAreas(), out work);
         }
 
         private void MoveDrag(object sender, MouseEventArgs e)
@@ -461,7 +515,7 @@ namespace Vega
             if (!dragging && delta.Length < DragThreshold) return;
             dragging = true;
             orbButton.Cursor = Cursors.SizeAll;
-            MoveDock(dragOrigin + delta);
+            MoveDock(dragOrigin + delta, workAreas(), false);
         }
 
         private void EndDrag(object sender, MouseButtonEventArgs e)
@@ -476,6 +530,7 @@ namespace Vega
 
         private void CancelDrag()
         {
+            if (dragging && dockPosition.HasValue) positionStore.Save(dockPosition.Value);
             pointerStart = null;
             dragging = false;
             orbButton.Cursor = Cursors.Hand;
@@ -497,30 +552,37 @@ namespace Vega
             if (focus) Keyboard.Focus(open ? (IInputElement)prompt : orbButton);
         }
 
-        private Point DockOrigin(Rect work)
+        private Point DockOrigin(Rect[] areas, out Rect work)
         {
-            var origin = dockPosition ?? new Point(work.Right - DockWidth - Edge, work.Bottom - DockHeight - Edge);
-            return new Point(Clamp(origin.X, work.Left, work.Right - DockWidth),
-                Clamp(origin.Y, work.Top, work.Bottom - DockHeight));
+            if (dockPosition.HasValue) return OrbPlacement.Fit(dockPosition.Value, areas, DockSize, out work);
+            work = areas[0];
+            return new Point(Math.Max(work.Left, work.Right - DockWidth - Edge),
+                Math.Max(work.Top, work.Bottom - DockHeight - Edge));
         }
 
-        private void MoveDock(Point origin)
+        private void MoveDock(Point origin, Rect[] areas, bool save)
         {
-            dockPosition = origin;
-            dockPosition = DockOrigin(SystemParameters.WorkArea);
-            Place();
-        }
-
-        private static double Clamp(double value, double min, double max)
-        {
-            return Math.Max(min, Math.Min(value, max));
+            Rect work;
+            dockPosition = OrbPlacement.Fit(origin, areas, DockSize, out work);
+            Place(dockPosition.Value, work);
+            if (save) positionStore.Save(dockPosition.Value);
         }
 
         private void Place()
         {
-            var work = SystemParameters.WorkArea;
-            var origin = DockOrigin(work);
-            var bounds = new Rect(origin, new Size(DockWidth, DockHeight));
+            Rect work;
+            var origin = DockOrigin(workAreas(), out work);
+            if (dockPosition.HasValue && dockPosition.Value != origin)
+            {
+                dockPosition = origin;
+                positionStore.Save(origin);
+            }
+            Place(origin, work);
+        }
+
+        private void Place(Point origin, Rect work)
+        {
+            var bounds = new Rect(origin, DockSize);
             Rect panelBounds = Rect.Empty;
             if (panel.Visibility == Visibility.Visible)
             {
@@ -541,8 +603,8 @@ namespace Vega
                 var size = panel.DesiredSize;
                 double x = beside ? (left >= right ? ball.Left - gap - size.Width : ball.Right + gap) : center.X - size.Width / 2;
                 double y = beside ? center.Y - size.Height / 2 : (above >= below ? ball.Top - gap - size.Height : ball.Bottom + gap);
-                panelBounds = new Rect(Clamp(x, work.Left + Edge, work.Right - Edge - size.Width),
-                    Clamp(y, work.Top + Edge, work.Bottom - Edge - size.Height), size.Width, size.Height);
+                panelBounds = new Rect(OrbPlacement.Clamp(x, work.Left + Edge, work.Right - Edge - size.Width),
+                    OrbPlacement.Clamp(y, work.Top + Edge, work.Bottom - Edge - size.Height), size.Width, size.Height);
                 bounds.Union(panelBounds);
             }
             Width = bounds.Width;

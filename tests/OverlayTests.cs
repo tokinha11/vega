@@ -21,7 +21,9 @@ internal static class OverlayTests
     {
         scratch = args[0];
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        var tests = new Action[] { OrbInvokesAndMoves, HistoryResumeRevealsPanel, ScreenContextPreview, ReviewedTextIsSingleUse, FoldedChatErrorReopensPanel,
+        var tests = new Action[] { OrbInvokesAndMoves, OrbCrossesMonitorEdges, OrbRestoresAndRecovers, OrbFallsBackWithoutStorage,
+            KeyboardOpensAndFocusesPrompt, KeyboardLeavesScreenPickerAlone,
+            HistoryResumeRevealsPanel, ScreenContextPreview, ReviewedTextIsSingleUse, FoldedChatErrorReopensPanel,
             StreamAndDismiss, StopAndReplace, SpeakAndReplay, BlankModel, SettingsError,
             ProviderError, StreamingControlsFit, CompletedControlsFit, KeepsOnlySuccessfulTurns, BoundsHistory,
             NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears,
@@ -90,6 +92,176 @@ internal static class OverlayTests
             Equal("borrador", input.Text);
             Equal(0, LocalChat.Calls);
         }, expand: false);
+    }
+
+    private static readonly Rect PrimaryWork = new Rect(0, 0, 1000, 700);
+    private static readonly Rect LeftWork = new Rect(-900, -160, 860, 740);
+    private static readonly Rect RightWork = new Rect(1040, -50, 900, 740);
+
+    private static void OrbCrossesMonitorEdges()
+    {
+        string path = Path.Combine(scratch, "arrow-position");
+        File.WriteAllText(path, "0|200");
+        WithOverlay(w =>
+        {
+            AssertDock(w, 0, 200);
+            MoveOrb(w, Key.Left);
+            AssertDock(w, -176, 200);
+            OpenPanel(w);
+            Equal(true, LeftWork.Contains(ScreenBounds(w, Controls(w).OfType<TextBox>().Single())));
+            AssertDock(w, -176, 200);
+            MoveOrb(w, Key.Right);
+            AssertDock(w, 0, 200);
+            Equal(true, PrimaryWork.Contains(ScreenBounds(w, Controls(w).OfType<TextBox>().Single())));
+        }, expand: false, workAreas: () => new[] { PrimaryWork, LeftWork, RightWork }, positionPath: path);
+
+        File.WriteAllText(path, "864|200");
+        WithOverlay(w =>
+        {
+            MoveOrb(w, Key.Right);
+            AssertDock(w, 1040, 200);
+        }, expand: false, workAreas: () => new[] { PrimaryWork, RightWork }, positionPath: path);
+        WithOverlay(w => AssertDock(w, 1040, 200), expand: false,
+            workAreas: () => new[] { PrimaryWork, RightWork }, positionPath: path);
+    }
+
+    private static void OrbRestoresAndRecovers()
+    {
+        string path = Path.Combine(scratch, "display-position");
+        var upperWork = new Rect(300, -840, 700, 800);
+        File.WriteAllText(path, "720|-120");
+        WithOverlay(w =>
+        {
+            AssertDock(w, 720, upperWork.Bottom - 136d * 730 / 848);
+            MoveOrb(w, Key.Down);
+            AssertDock(w, 720, 0);
+        }, expand: false, workAreas: () => new[] { PrimaryWork, upperWork }, positionPath: path);
+
+        File.WriteAllText(path, "1000|640"); // Neither monitor contains the center; choose the nearest work area.
+        Rect[] work = { PrimaryWork, RightWork };
+        WithOverlay(w =>
+        {
+            AssertDock(w, 1040, RightWork.Bottom - 136d * 730 / 848);
+            var draft = Controls(w).OfType<TextBox>().Single();
+            draft.Text = "borrador";
+            work = new[] { PrimaryWork, new Rect(1040, -50, 600, 690) };
+            NotifyDisplayChange(w, workAreaOnly: true);
+            AssertDock(w, 1040, work[1].Bottom - 136d * 730 / 848);
+            Equal(true, work[1].Contains(ScreenBounds(w, draft)));
+            work = new[] { PrimaryWork };
+            NotifyDisplayChange(w);
+            AssertDock(w, 864, 640 - 136d * 730 / 848);
+            Equal(true, PrimaryWork.Contains(ScreenBounds(w, draft)));
+            Equal(true, draft.IsVisible);
+            Equal("borrador", draft.Text);
+            Equal(0, LocalChat.Calls);
+        }, workAreas: () => work, positionPath: path);
+        WithOverlay(w => AssertDock(w, 864, 640 - 136d * 730 / 848), expand: false,
+            workAreas: () => work, positionPath: path);
+    }
+
+    private static void OrbFallsBackWithoutStorage()
+    {
+        string path = Path.Combine(scratch, "bad-position");
+        Action<Overlay> assertDefault = w => AssertDock(w, 1000 - 136 - 12, 700 - 136d * 730 / 848 - 12);
+        WithOverlay(assertDefault, expand: false, workAreas: () => new[] { PrimaryWork }, positionPath: path);
+        Equal(false, File.Exists(path));
+        foreach (string invalid in new[] { "NaN|0", "0|Infinity", "2147483648|0", "0|0|0", "20|", new string('1', 140) })
+        {
+            File.WriteAllText(path, invalid);
+            WithOverlay(assertDefault, expand: false, workAreas: () => new[] { PrimaryWork }, positionPath: path);
+            Equal(invalid, File.ReadAllText(path));
+        }
+        string unwritable = Path.Combine(path, "orb-position"); // Parent is a file, not a directory.
+        WithOverlay(w =>
+        {
+            assertDefault(w);
+            MoveOrb(w, Key.Left);
+            AssertDock(w, 1000 - 136 - 24, 700 - 136d * 730 / 848 - 12);
+        }, expand: false, workAreas: () => new[] { PrimaryWork }, positionPath: unwritable);
+        Equal(new string('1', 140), File.ReadAllText(path));
+    }
+
+    private static void AssertDock(Overlay w, double x, double y)
+    {
+        Drain();
+        var dock = ScreenBounds(w, Controls(w).OfType<Orb>().Single());
+        Near(x, dock.Left);
+        Near(y, dock.Top);
+    }
+
+    private static void MoveOrb(Overlay w, Key key)
+    {
+        var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, key)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        FindButton(w, "Orbe de Vega").RaiseEvent(e);
+        Equal(true, e.Handled);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
+    private static void NotifyDisplayChange(Overlay w, bool workAreaOnly = false)
+    {
+        SendMessage(new System.Windows.Interop.WindowInteropHelper(w).Handle, workAreaOnly ? 0x001A : 0x007E,
+            workAreaOnly ? new IntPtr(0x002F) : IntPtr.Zero, IntPtr.Zero);
+        Drain();
+    }
+
+    private static void KeyboardOpensAndFocusesPrompt()
+    {
+        WithOverlay(w =>
+        {
+            var origin = new Point(0, 0);
+            var input = Controls(w).OfType<TextBox>().Single();
+            Equal(false, input.IsVisible);
+            w.InvokeFromHotkey(origin);
+            Drain();
+            Equal(true, input.IsVisible);
+            Equal(true, input.IsKeyboardFocused);
+            input.Text = "borrador";
+            FindButton(w, "Orbe de Vega").Focus();
+            w.InvokeFromHotkey(origin);
+            Drain();
+            Equal(true, input.IsVisible);
+            Equal(true, input.IsKeyboardFocused);
+            Equal("borrador", input.Text);
+
+            w.Dismiss();
+            w.InvokeFromHotkey(origin);
+            Drain();
+            Equal(true, w.IsVisible);
+            Equal(true, input.IsVisible);
+            Equal(true, input.IsKeyboardFocused);
+            Equal("borrador", input.Text);
+            Equal(0, LocalChat.Calls);
+        }, expand: false);
+    }
+
+    private static void KeyboardLeavesScreenPickerAlone()
+    {
+        var pending = new TaskCompletionSource<string>();
+        WithOverlay(w =>
+        {
+            var origin = new Point(0, 0);
+            var input = Controls(w).OfType<TextBox>().Single();
+            input.Text = "borrador";
+            FindButton(w, "Recortar pantalla").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, w.IsVisible);
+            w.InvokeFromHotkey(origin);
+            Drain();
+            Equal(false, w.IsVisible);
+
+            w.Show(); // PickAsync restores its owner before returning.
+            pending.SetResult("texto revisado");
+            Wait(() => VisibleText(w, "texto revisado"));
+            Equal("borrador", input.Text);
+            Equal(0, LocalChat.Calls);
+        }, pickScreen: (window, selectText) =>
+        {
+            window.Hide();
+            return pending.Task;
+        });
     }
 
     private static void Near(double expected, double actual)
@@ -260,15 +432,40 @@ internal static class OverlayTests
             Drain();
             Equal(0d, viewer.VerticalOffset);
 
+            string partial = "¡Hola, mañana!\n" + new string('\n', 100) + "final visible con más texto";
+            w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Equal(true, LocalChat.Token.IsCancellationRequested);
+            Equal(true, w.IsVisible);
+            Equal(true, VisibleText(w, "RESPUESTA DETENIDA"));
+            Equal(true, VisibleText(w, partial));
+            FindButton(w, "Enviar pregunta");
+
+            var repeat = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            // WPF normally marks repeats in KeyboardDevice before routing the key event.
+            typeof(KeyEventArgs).GetMethod("SetRepeat", System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic).Invoke(repeat, new object[] { true });
+            Equal(true, repeat.IsRepeat);
+            w.RaiseEvent(repeat);
+            Equal(true, repeat.Handled);
+            Equal(true, w.IsVisible);
+            Equal(true, VisibleText(w, partial));
+
+            LocalChat.Delta("texto atrasado");
+            LocalChat.Completion.SetException(new InvalidOperationException("Error atrasado"));
+            Drain();
+            Equal(true, VisibleText(w, partial));
+            Equal(true, VisibleText(w, "RESPUESTA DETENIDA"));
+            Equal(false, VisibleText(w, "Error atrasado"));
+
             w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent });
             Equal(false, w.IsVisible);
-            Equal(true, LocalChat.Token.IsCancellationRequested);
-            LocalChat.Delta("texto atrasado");
-            LocalChat.Completion.SetException(new InvalidOperationException("Error atrasado"));
             w.InvokeFrom(new Point(0, 0));
             OpenPanel(w);
             Drain();
+            Equal(false, VisibleText(w, partial));
             Equal(false, VisibleText(w, "texto atrasado"));
             Equal(false, VisibleText(w, "Error atrasado"));
             Equal(true, VisibleText(w, "LISTA PARA RESPONDER"));
@@ -429,6 +626,7 @@ internal static class OverlayTests
             Complete(w, "respuesta ", "completa\n");
             w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Equal(false, w.IsVisible);
             w.InvokeFrom(new Point(0, 0));
             Submit(w, "fallida");
             History("inicio", "respuesta completa\n");
@@ -1681,7 +1879,8 @@ internal static class OverlayTests
     }
 
     private static void WithOverlay(Action<Overlay> test, HistoryStore historyStore = null, Func<MemoryStore> memoryStore = null,
-        bool expand = true, Func<Window, bool, Task<string>> pickScreen = null)
+        bool expand = true, Func<Window, bool, Task<string>> pickScreen = null,
+        Func<Rect[]> workAreas = null, string positionPath = null)
     {
         LocalChat.Question = null;
         LocalChat.ScreenText = null;
@@ -1694,7 +1893,7 @@ internal static class OverlayTests
         SettingsStore.Current = new ChatSettings("Nova", "Breve", ChatProvider.Ollama, "magnitude:small", "local:small");
         historyStore = historyStore ?? new HistoryStore(Path.Combine(scratch, "unused", "history.sqlite3"));
         var w = new Overlay(historyStore, memoryStore ?? (() => { throw new Exception("Unexpected personal memory store access"); }),
-            pickScreen ?? ((window, mode) => { throw new Exception("Unexpected screen selection"); }));
+            pickScreen ?? ((window, mode) => { throw new Exception("Unexpected screen selection"); }), workAreas, positionPath);
         try
         {
             w.InvokeFrom(new Point(0, 0));
