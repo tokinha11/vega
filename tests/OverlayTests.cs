@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Vega;
@@ -26,6 +27,7 @@ internal static class OverlayTests
             OrbStaysBrightDuringMouseCapture, OrbStaysBrightWhileGenerating, OrbBrightensAfterInteraction,
             IdleFoldRestoresPanelWithoutTakingFocus, IdleFoldRequiresContinuousInactivity,
             IdleFoldWaitsForReplyAndSpeech, IdleFoldLeavesExplicitControlsInCharge,
+            PinPausesFoldAndUnpinRestartsIdle, PinResetsAfterExplicitClose, PinFitsWithExistingControls,
             KeyboardOpensAndFocusesPrompt, KeyboardLeavesScreenPickerAlone,
             HistoryResumeRevealsPanel, ScreenContextPreview, ReviewedTextIsSingleUse, FoldedChatErrorReopensPanel,
             StreamAndDismiss, StopAndReplace, SpeakAndReplay, BlankModel, SettingsError,
@@ -439,6 +441,109 @@ internal static class OverlayTests
             Equal("borrador", prompt.Text);
             Equal(0, LocalChat.Calls);
         });
+    }
+
+    private static void PinPausesFoldAndUnpinRestartsIdle()
+    {
+        WithIdleOverlay((w, step) =>
+        {
+            var pin = FindPin(w);
+            var prompt = Controls(w).OfType<TextBox>().Single();
+            var orb = Controls(w).OfType<Orb>().Single();
+            var unpinnedIcon = pin.Content;
+            Equal((bool?)false, pin.IsChecked);
+            Equal("Fijar consulta", pin.ToolTip);
+            prompt.Text = "borrador";
+            step(0, OutsideVega);
+            step(59999, OutsideVega);
+            pin.IsChecked = true;
+            Equal("Desfijar consulta", pin.ToolTip);
+            Equal(false, ReferenceEquals(unpinnedIcon, pin.Content));
+            step(60000, OutsideVega);
+            step(180000, OutsideVega);
+            Equal(true, prompt.IsVisible);
+            AssertOrbOpacity(orb, 1);
+
+            pin.IsChecked = false;
+            Equal("Fijar consulta", pin.ToolTip);
+            step(180000, OutsideVega);
+            step(239999, OutsideVega);
+            Equal(true, prompt.IsVisible);
+            step(240000, OutsideVega);
+            Equal(false, prompt.IsVisible);
+            step(240001, OrbCenter(w));
+            step(240301, OrbCenter(w));
+            Equal(true, prompt.IsVisible);
+            Equal((bool?)false, pin.IsChecked);
+            Equal("borrador", prompt.Text);
+            Equal(0, LocalChat.Calls);
+        });
+    }
+
+    private static void PinResetsAfterExplicitClose()
+    {
+        var closeActions = new Action<Overlay>[]
+        {
+            w => FindButton(w, "Orbe de Vega").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),
+            w => FindButton(w, "Cerrar (Esc)").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),
+            w => w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent })
+        };
+        for (int i = 0; i < closeActions.Length; i++)
+        {
+            WithIdleOverlay((w, step) =>
+            {
+                var pin = FindPin(w);
+                var prompt = Controls(w).OfType<TextBox>().Single();
+                pin.IsChecked = true;
+                closeActions[i](w);
+                Equal(i == 0, w.IsVisible);
+                Equal(false, prompt.IsVisible);
+                w.InvokeFrom(new Point());
+                step(0, OrbCenter(w));
+                step(300, OrbCenter(w));
+                Equal(false, prompt.IsVisible);
+
+                w.InvokeFromHotkey(new Point());
+                Equal(true, prompt.IsVisible);
+                Equal((bool?)false, pin.IsChecked);
+                Equal("Fijar consulta", pin.ToolTip);
+                step(301, OutsideVega);
+                step(60300, OutsideVega);
+                Equal(true, prompt.IsVisible);
+                step(60301, OutsideVega);
+                Equal(false, prompt.IsVisible);
+                Equal(0, LocalChat.Calls);
+            });
+        }
+    }
+
+    private static void PinFitsWithExistingControls()
+    {
+        WithOverlay(w =>
+        {
+            var pin = FindPin(w);
+            Equal(true, pin.IsTabStop);
+            Equal(true, Keyboard.Focus(pin) == pin);
+            var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(pin);
+            Equal("Fijar consulta", peer.GetName());
+            Equal(true, peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Toggle) != null);
+            Submit(w, "pregunta");
+            AssertControlsFit(w, "Detener", "Recortar pantalla", "Seleccionar texto", "Fijar consulta", "Cerrar (Esc)");
+            var bounds = ScreenBounds(w, pin);
+            var status = Controls(w).OfType<TextBlock>().Single(t => AutomationProperties.GetAutomationId(t) == "VegaStatus");
+            Equal(true, bounds.Width > 0 && bounds.Height > 0);
+            Equal(true, ScreenBounds(w, status).Right <= bounds.Left);
+            Equal(true, bounds.Right <= ScreenBounds(w, FindButton(w, "Cerrar (Esc)")).Left);
+        });
+    }
+
+    private static ToggleButton FindPin(Overlay w)
+    {
+        var pin = Controls(w).OfType<ToggleButton>().SingleOrDefault(b => b.IsVisible &&
+            AutomationProperties.GetName(b) == "Fijar consulta");
+        if (pin == null) throw new Exception("Missing visible toggle: Fijar consulta");
+        return pin;
     }
 
     private static readonly Point OutsideVega = new Point(-100000, -100000);
@@ -2243,7 +2348,8 @@ internal static class OverlayTests
     {
         Drain();
         var rendered = new Rect(window.RenderSize);
-        var controls = buttonNames.Select(name => (FrameworkElement)FindButton(window, name))
+        var buttons = Controls(window).OfType<ButtonBase>().Where(b => b.IsVisible).ToArray();
+        var controls = buttonNames.Select(name => (FrameworkElement)buttons.Single(b => AutomationProperties.GetName(b) == name))
             .Concat(Controls(window).OfType<TextBox>());
         var clipped = new List<string>();
         foreach (var control in controls)

@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -55,6 +56,7 @@ namespace Vega
         private long? idleOrHoverSince;
         private readonly StackPanel lower = new StackPanel();
         private readonly Border panel;
+        private readonly ToggleButton pin;
         private readonly Brush fieldBackground = BrushOf("#101927");
         private readonly Brush fieldEdge = BrushOf("#7391B7");
         private readonly Button cropScreen, selectScreenText, removeScreenContext;
@@ -286,6 +288,24 @@ namespace Vega
             lower.Children.Add(statusRow);
             lower.Children.Add(answer);
 
+            const string pinLabel = "Fijar consulta";
+            const string pinShape = "M 9,3 H 17 L 15,6 V 10 L 18,13 V 15 H 8 V 13 L 11,10 V 6 Z M 13,15 V 22";
+            var pinIcon = DrawIcon(pinShape, 16, Muted);
+            var pinnedIcon = DrawIcon(pinShape + " M 16,19 L 18,21 L 22,17", 16, FocusColor);
+            pin = new ToggleButton();
+            StyleButton(pin, pinLabel, pinIcon, 28, 23, 6, Brushes.Transparent, Brushes.Transparent, Hover);
+            AutomationProperties.SetHelpText(pin, "Pausa el plegado automático hasta que cierres la consulta o quites la chincheta.");
+            RoutedEventHandler pinChanged = delegate
+            {
+                bool pinned = pin.IsChecked == true;
+                pin.Content = pinned ? pinnedIcon : pinIcon;
+                pin.ToolTip = pinned ? "Desfijar consulta" : pinLabel;
+                idleOrHoverSince = null;
+                UpdateChatIdleTimer();
+            };
+            pin.Checked += pinChanged;
+            pin.Unchecked += pinChanged;
+            statusRow.Children.Add(pin);
             close = MakeButton("Cerrar (Esc)", DrawIcon("M 7,7 L 17,17 M 17,7 L 7,17", 14, Muted),
                 28, 23, 6, Brushes.Transparent, Brushes.Transparent, Hover);
             close.Click += delegate { Dismiss(); };
@@ -588,13 +608,14 @@ namespace Vega
         private void UpdateChatIdleTimer()
         {
             // On Show, the window's visibility notification can precede its children's.
-            chatIdleTimer.IsEnabled = IsVisible && (autoFolded || panel.Visibility == Visibility.Visible);
+            chatIdleTimer.IsEnabled = IsVisible && (autoFolded ||
+                (panel.Visibility == Visibility.Visible && pin.IsChecked != true));
         }
 
         private void SampleChatIdle()
         {
             // Losing the pointer sample, entering Vega, or leaving the sphere breaks continuity.
-            if (!IsVisible || (!autoFolded && !panel.IsVisible) || IsMouseCaptureWithin ||
+            if (pin.IsChecked == true || !IsVisible || (!autoFolded && !panel.IsVisible) || IsMouseCaptureWithin ||
                 pickingScreen || request != null || speech != null)
             {
                 idleOrHoverSince = null;
@@ -621,6 +642,7 @@ namespace Vega
             idleOrHoverSince = null;
             autoFolded = autoFold;
             panel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            if (!open) pin.IsChecked = false;
             UpdateChatIdleTimer();
             AutomationProperties.SetItemStatus(orbButton, open ? "Consulta abierta" : "Consulta plegada");
             if (!IsVisible) return;
@@ -1222,7 +1244,19 @@ namespace Vega
         private static Button MakeButton(string name, object icon, double width, double height, double radius,
             Brush background, Brush edge, Brush hover)
         {
-            var button = new Button { Content = icon, Height = height, Cursor = Cursors.Hand, ToolTip = name, FocusVisualStyle = null };
+            var button = new Button();
+            StyleButton(button, name, icon, width, height, radius, background, edge, hover);
+            return button;
+        }
+
+        private static void StyleButton(ButtonBase button, string name, object icon, double width, double height, double radius,
+            Brush background, Brush edge, Brush hover)
+        {
+            button.Content = icon;
+            button.Height = height;
+            button.Cursor = Cursors.Hand;
+            button.ToolTip = name;
+            button.FocusVisualStyle = null;
             if (width > 0) button.Width = width;
             AutomationProperties.SetName(button, name);
             var frame = new FrameworkElementFactory(typeof(Border), "Frame");
@@ -1235,12 +1269,13 @@ namespace Vega
             presenter.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
             presenter.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
             frame.AppendChild(presenter);
-            var template = new ControlTemplate(typeof(Button)) { VisualTree = frame };
+            var template = new ControlTemplate(button.GetType()) { VisualTree = frame };
             template.Triggers.Add(Trigger(UIElement.IsMouseOverProperty, true, Border.BackgroundProperty, hover));
+            if (button is ToggleButton)
+                template.Triggers.Add(Trigger(ToggleButton.IsCheckedProperty, true, Border.BackgroundProperty, hover));
             template.Triggers.Add(Trigger(UIElement.IsKeyboardFocusedProperty, true, Border.BorderBrushProperty, FocusColor));
             template.Triggers.Add(Trigger(UIElement.IsEnabledProperty, false, UIElement.OpacityProperty, .55));
             button.Template = template;
-            return button;
         }
 
         private static ControlTemplate InputTemplate()
