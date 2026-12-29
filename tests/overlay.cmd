@@ -10,9 +10,10 @@ mkdir "%scratch%" || exit /b 1
  /lib:"%fx%\WPF" /reference:WindowsBase.dll,PresentationCore.dll,PresentationFramework.dll,System.Xaml.dll,System.Security.dll,System.Drawing.dll ^
  /reference:"%runtime%\System.Runtime.dll","%fx%\System.Runtime.WindowsRuntime.dll" ^
  /reference:"%winmd%\Windows.Foundation.winmd","%winmd%\Windows.Globalization.winmd","%winmd%\Windows.Graphics.winmd","%winmd%\Windows.Media.winmd","%winmd%\Windows.Storage.winmd" ^
- tests\OverlayTests.cs tests\MemoryResolutionTest.cs src\Overlay.cs src\OrbPlacement.cs src\OrbPositionStore.cs src\ScreenSelection.cs src\Orb.cs src\SettingsWindow.cs src\Conversation.cs src\HistoryDatabase.cs src\HistoryStore.cs src\HistoryWindow.cs src\MemoryStore.cs src\MemoryCommand.cs src\MemoryComparison.cs src\MemoriesWindow.cs src\MemoryResolutionWindow.cs src\SemanticSearch.cs
+ tests\OverlayTests.cs tests\MemoryResolutionTest.cs src\Overlay.cs src\LuzChat.cs src\PanelResize.cs src\PanelSizeStore.cs src\OrbPlacement.cs src\OrbPositionStore.cs src\ScreenSelection.cs src\Orb.cs src\SettingsWindow.cs src\Conversation.cs src\HistoryDatabase.cs src\HistoryStore.cs src\HistoryWindow.cs src\MemoryStore.cs src\MemoryCommand.cs src\MemoryComparison.cs src\MemoriesWindow.cs src\MemoryResolutionWindow.cs src\SemanticSearch.cs
 set "result=%errorlevel%"
 if not "%result%"=="0" goto cleanup
+if /i "%~1"=="preview" goto preview
 "%scratch%\OverlayTests.exe" "%scratch%"
 set "result=%errorlevel%"
 if not "%result%"=="0" goto cleanup
@@ -23,6 +24,12 @@ set "result=%errorlevel%"
 rmdir /s /q "%scratch%"
 if errorlevel 1 exit /b 1
 exit /b %result%
+
+:preview
+echo Native fixture preview. Press Esc or click Cerrar in Vega to exit.
+"%scratch%\OverlayTests.exe" "%scratch%" preview
+set "result=%errorlevel%"
+goto cleanup
 
 :production
 mkdir "%scratch%\src" "%scratch%\embeddings" || exit /b 1

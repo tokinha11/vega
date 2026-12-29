@@ -10,6 +10,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Vega;
 
@@ -22,6 +23,7 @@ internal static class OverlayTests
     {
         scratch = args[0];
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        if (args.Length == 2 && args[1] == "preview") return PreviewLuz();
         var tests = new Action[] { OrbInvokesAndMoves, OrbCrossesMonitorEdges, OrbRestoresAndRecovers, OrbFallsBackWithoutStorage,
             OrbStartsBrightAndResetsAfterHide, OrbFadesOutsideCursorProximity, OrbStaysBrightWithPanelOpen,
             OrbStaysBrightDuringMouseCapture, OrbStaysBrightWhileGenerating, OrbBrightensAfterInteraction,
@@ -43,7 +45,11 @@ internal static class OverlayTests
             AutoSearchRanksBothSources, AutoSearchSkipsOrFailsWithoutMemoryList, AutoSearchDeadline,
             AutoSearchDeadlineIncludesStore, AutoSearchCancel, AutoSearchRejectsStaleResults,
             AutoSearchEmptyResultsWithUnreadableSettings,
-            AutoSearchRejectsChangedChatEngine };
+            AutoSearchRejectsChangedChatEngine, PanelResizeGestures, PanelResizePreference, PanelResizePreservesChat,
+            PanelResizeReportsLockedPreference, PanelResizePrefersMinimumSlots, PanelResizePrefersMinimumSlotsWithSmallOrb,
+            PanelResizeMinimumKeepsControlsReachable, PanelResizeWidthOnlyRestoresRenderedSize,
+            PanelKeepsOrbBreathingRoom, PanelKeepsLegacyGapAtMinimumFit,
+            LuzDictationOnlyEditsDraft, LuzKeepsOrderedTurnsAndReadsSelectedReply, LuzWindowControls, LuzManualMinimizeIgnoresHover };
         int passed = 0;
         foreach (Action test in tests)
         {
@@ -52,6 +58,547 @@ internal static class OverlayTests
         }
         Console.WriteLine("Overlay: " + passed + "/" + tests.Length + " passed.");
         return passed == tests.Length ? 0 : 1;
+    }
+
+    private static int PreviewLuz()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "Si falla el pago, ¿qué pasa con el pedido y el stock?");
+            Complete(w, "La saga deshace los pasos que sí se completaron, empezando por el más reciente.\n\n" +
+                "1. Libera el stock reservado. Las unidades vuelven a estar disponibles.\n" +
+                "2. Cancela el pedido para que no quede pendiente de un pago que falló.\n\n" +
+                "No hay ningún cargo que devolver: el pago nunca llegó a completarse.");
+            var frame = new DispatcherFrame();
+            w.IsVisibleChanged += delegate { if (!w.IsVisible) frame.Continue = false; };
+            Dispatcher.PushFrame(frame);
+        }, pickScreen: (window, mode) => Task.FromResult<string>(null));
+        return 0;
+    }
+
+    private static void LuzDictationOnlyEditsDraft()
+    {
+        var history = new HistoryStore(Path.Combine(scratch, "luz-dictation", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            var draft = Controls(w).OfType<TextBox>().Single();
+            Equal(false, FindButton(w, "Enviar pregunta").IsEnabled);
+            Equal(false, Controls(w).OfType<TextBlock>().Any(x => x.IsVisible && (x.Text == "Tú" || x.Text == "Vega")));
+            draft.Text = "Borrador";
+            FindButton(w, "Dictar (demo sin grabación)").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal("Borrador ¿Puedes explicarme el orden de las compensaciones?", draft.Text);
+            Equal(draft.Text.Length, draft.CaretIndex);
+            Equal(true, draft.IsKeyboardFocused);
+            Equal(true, FindButton(w, "Enviar pregunta").IsEnabled);
+            Equal(true, VisibleText(w, "Dictado simulado: texto de ejemplo añadido. No se grabó ni se envió nada."));
+            Equal(0, LocalChat.Calls);
+            Equal(null, SpeechSynthesizer.Spoken);
+            Equal(0, history.ListThreads().Length);
+        }, history);
+    }
+
+    private static void LuzKeepsOrderedTurnsAndReadsSelectedReply()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "Pregunta uno");
+            Complete(w, "Respuesta uno");
+            Submit(w, "Pregunta dos");
+            Complete(w, "Respuesta dos");
+            var wanted = new[] { "Tú", "Pregunta uno", "Vega", "Respuesta uno", "Tú", "Pregunta dos", "Vega", "Respuesta dos" };
+            var actual = Controls(w).OfType<TextBlock>().Where(x => x.IsVisible && wanted.Contains(x.Text)).Select(x => x.Text);
+            Equal(string.Join("|", wanted), string.Join("|", actual));
+            Equal(1, LocalChat.History.Length);
+            Equal(Tuple.Create("Pregunta uno", "Respuesta uno"), LocalChat.History[0]);
+            var read = Controls(w).OfType<Button>().Where(x => x.IsVisible && AutomationProperties.GetName(x) == "Reproducir de nuevo").ToArray();
+            Equal(2, read.Length);
+            read[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal("Respuesta uno", SpeechSynthesizer.Spoken);
+            FindButton(w, "Detener lectura").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, VisibleText(w, "Respuesta dos"));
+            Equal(2, LocalChat.Calls);
+            w.NewConversation();
+            w.InvokeFromHotkey(new Point());
+            Equal(false, VisibleText(w, "Respuesta uno"));
+            Equal(false, VisibleText(w, "Respuesta dos"));
+        });
+    }
+
+    private static void LuzWindowControls()
+    {
+        string path = Path.Combine(scratch, "luz-window-size");
+        File.WriteAllText(path, "470|320");
+        WithOverlay(w =>
+        {
+            var panel = ChatPanel(w);
+            var orb = Controls(w).OfType<Orb>().Single();
+            Drain();
+            var before = ScreenBounds(w, panel);
+            var orbBefore = ScreenBounds(w, orb);
+            var draft = Controls(w).OfType<TextBox>().Single();
+            draft.Text = "borrador";
+            FindButton(w, "Maximizar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Drain();
+            var large = ScreenBounds(w, panel);
+            Equal(true, large.Width > before.Width && large.Height > before.Height);
+            Equal(true, ResizeWork.Contains(large));
+            Near(orbBefore.Left, ScreenBounds(w, orb).Left);
+            Near(orbBefore.Top, ScreenBounds(w, orb).Top);
+            Equal("470|320", File.ReadAllText(path));
+            FindButton(w, "Restaurar tamaño").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Drain();
+            var restored = ScreenBounds(w, panel);
+            Near(before.Left, restored.Left);
+            Near(before.Top, restored.Top);
+            Near(before.Width, restored.Width);
+            Near(before.Height, restored.Height);
+            FindPin(w).IsChecked = true;
+            FindButton(w, "Minimizar al orbe").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, w.IsVisible && orb.IsVisible);
+            Equal(false, panel.IsVisible);
+            Equal(true, FindButton(w, "Orbe de Vega").IsKeyboardFocused);
+            OpenPanel(w);
+            Equal(false, FindPin(w).IsChecked == true);
+            Equal("borrador", draft.Text);
+            Equal(true, draft.IsKeyboardFocused);
+            FindButton(w, "Cerrar (Esc)").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, w.IsVisible);
+            Equal(0, LocalChat.Calls);
+            Equal("470|320", File.ReadAllText(path));
+        }, workAreas: () => new[] { ResizeWork }, panelSizePath: path);
+    }
+
+    private static Border ChatPanel(Overlay w)
+    {
+        return Controls(w).OfType<Border>().Single(b => AutomationProperties.GetName(b) == "Consulta a Vega");
+    }
+
+    private static FrameworkElement Grip(Overlay w, string edge)
+    {
+        var grip = Controls(w).OfType<FrameworkElement>().SingleOrDefault(e => e.Name == "Resize" + edge);
+        if (grip == null) throw new Exception("Missing resize grip: " + edge);
+        return grip;
+    }
+
+    private static void GripMouse(FrameworkElement grip, RoutedEvent route, int clicks = 1)
+    {
+        var mouse = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = route };
+        if (clicks != 1)
+            typeof(MouseButtonEventArgs).GetProperty("ClickCount").GetSetMethod(true).Invoke(mouse, new object[] { clicks });
+        grip.RaiseEvent(mouse);
+        Equal(true, mouse.Handled);
+    }
+
+    private static void Resize(FrameworkElement grip, ref Point? pointer, Vector delta, Action during = null)
+    {
+        var scale = PresentationSource.FromVisual(grip).CompositionTarget.TransformToDevice;
+        pointer = grip.PointToScreen(new Point(grip.ActualWidth / 2, grip.ActualHeight / 2));
+        GripMouse(grip, UIElement.PreviewMouseLeftButtonDownEvent);
+        Equal(true, grip.IsMouseCaptured);
+        pointer += scale.Transform(delta);
+        var move = new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.PreviewMouseMoveEvent };
+        grip.RaiseEvent(move);
+        Equal(true, move.Handled);
+        Drain();
+        if (during != null) during();
+        GripMouse(grip, UIElement.PreviewMouseLeftButtonUpEvent);
+        Equal(false, grip.IsMouseCaptured);
+        Drain();
+    }
+
+    private static readonly Rect ResizeWork = new Rect(-1200, -180, 1180, 900);
+    private const string PanelSizeWarning = "No se pudo guardar el cambio de tamaño. Solo se aplicó en esta sesión.";
+
+    private static void PanelResizeGestures()
+    {
+        string orbPath = Path.Combine(scratch, "resize-orb");
+        File.WriteAllText(orbPath, "-230|180");
+        var edges = new[] { "Left", "Right", "Top", "Bottom", "TopLeft", "TopRight", "BottomLeft", "BottomRight" };
+        var cursors = new[] { Cursors.SizeWE, Cursors.SizeWE, Cursors.SizeNS, Cursors.SizeNS,
+            Cursors.SizeNWSE, Cursors.SizeNESW, Cursors.SizeNESW, Cursors.SizeNWSE };
+        for (int i = 0; i < edges.Length; i++)
+        {
+            string edge = edges[i];
+            Point? pointer = null;
+            WithOverlay(w =>
+            {
+                Drain();
+                var grip = Grip(w, edge);
+                Equal(cursors[i], grip.Cursor);
+                var center = grip.TranslatePoint(new Point(grip.ActualWidth / 2, grip.ActualHeight / 2), w);
+                Equal(grip, w.InputHitTest(center));
+                var panel = ChatPanel(w);
+                var start = ScreenBounds(w, panel);
+                bool left = edge.Contains("Left"), right = edge.Contains("Right");
+                bool top = edge.Contains("Top"), bottom = edge.Contains("Bottom");
+                var delta = new Vector(left || right ? -28 : 0, top ? -36 : bottom ? 36 : 0);
+                Action verify = () =>
+                {
+                    var end = ScreenBounds(w, panel);
+                    Near(start.Left + (left ? delta.X : 0), end.Left);
+                    Near(start.Right + (right ? delta.X : 0), end.Right);
+                    Near(start.Top + (top ? delta.Y : 0), end.Top);
+                    Near(start.Bottom + (bottom ? delta.Y : 0), end.Bottom);
+                    AssertDock(w, -230, 180);
+                };
+                Resize(grip, ref pointer, delta, verify);
+                verify();
+            }, workAreas: () => new[] { ResizeWork }, positionPath: orbPath, cursorScreenPosition: () => pointer);
+            Equal("-230|180", File.ReadAllText(orbPath));
+        }
+    }
+
+    private static void PanelResizePreference()
+    {
+        var area = ResizeWork;
+        var small = new Rect(-500, -130, 370, 310);
+        string path = Path.Combine(scratch, "resize-size");
+        Point? pointer = null;
+        Size initial = Size.Empty, saved = Size.Empty;
+        WithOverlay(w =>
+        {
+            var panel = ChatPanel(w);
+            var prompt = Controls(w).OfType<TextBox>().Single();
+            Drain();
+            initial = panel.RenderSize;
+            prompt.Text = "borrador";
+            Resize(Grip(w, "BottomRight"), ref pointer, new Vector(-2000, -2000));
+            Near(240, panel.ActualWidth);
+            Near(144, panel.ActualHeight);
+            Resize(Grip(w, "TopLeft"), ref pointer, new Vector(-2000, -220));
+            var bounds = ScreenBounds(w, panel);
+            Near(ResizeWork.Left + 12, bounds.Left);
+            Equal(true, ResizeWork.Contains(bounds));
+            saved = panel.RenderSize;
+            Equal(true, File.Exists(path));
+            Equal(true, prompt.IsKeyboardFocused);
+            Equal("borrador", prompt.Text);
+        }, workAreas: () => new[] { area }, cursorScreenPosition: () => pointer, panelSizePath: path);
+        string original = File.ReadAllText(path);
+        WithOverlay(w =>
+        {
+            var panel = ChatPanel(w);
+            Drain();
+            Near(saved.Width, panel.ActualWidth);
+            Near(saved.Height, panel.ActualHeight);
+            area = small;
+            NotifyDisplayChange(w, workAreaOnly: true);
+            Equal(true, small.Contains(ScreenBounds(w, panel)));
+            Equal(true, panel.ActualWidth < saved.Width);
+            Equal(original, File.ReadAllText(path));
+            area = ResizeWork;
+            NotifyDisplayChange(w);
+            Near(saved.Width, panel.ActualWidth);
+            Near(saved.Height, panel.ActualHeight);
+            Resize(Grip(w, "Bottom"), ref pointer, new Vector(0, 0));
+            Equal(original, File.ReadAllText(path));
+            GripMouse(Grip(w, "Bottom"), UIElement.PreviewMouseLeftButtonDownEvent, 2);
+            Drain();
+            Equal(false, File.Exists(path));
+            Near(initial.Width, panel.ActualWidth);
+            Near(initial.Height, panel.ActualHeight);
+        }, workAreas: () => new[] { area }, cursorScreenPosition: () => pointer, panelSizePath: path);
+        foreach (string invalid in new[] { null, "NaN|200", "300|Infinity", "-3|200", "0|5", "1|2|3", new string('1', 140) })
+        {
+            if (invalid != null) File.WriteAllText(path, invalid);
+            WithOverlay(w =>
+            {
+                Drain();
+                Near(initial.Width, ChatPanel(w).ActualWidth);
+                Near(initial.Height, ChatPanel(w).ActualHeight);
+                Submit(w, "pregunta");
+                Near(initial.Height, ChatPanel(w).ActualHeight);
+            }, workAreas: () => new[] { ResizeWork }, panelSizePath: path);
+            if (invalid != null) Equal(invalid, File.ReadAllText(path));
+        }
+    }
+
+    private static void PanelResizeReportsLockedPreference()
+    {
+        string path = Path.Combine(scratch, "locked-panel-size.txt");
+        File.WriteAllText(path, "390|270");
+        Point? pointer = null;
+        WithOverlay(w =>
+        {
+            var panel = ChatPanel(w);
+            bool warnedOnSave, warnedOnReset, warnedAfterSubmit;
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Resize(Grip(w, "Left"), ref pointer, new Vector(-30, 0));
+                Near(420, panel.ActualWidth);
+                Equal("390|270", File.ReadAllText(path));
+                warnedOnSave = ResizeWarning(w).IsVisible;
+                AssertResizeStatus(w, "Lista para responder");
+            }
+            Resize(Grip(w, "Left"), ref pointer, new Vector(-30, 0));
+            Near(450, panel.ActualWidth);
+            Equal("450|270", File.ReadAllText(path));
+            Equal(false, ResizeWarning(w).IsVisible);
+            var edge = Grip(w, "Bottom");
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                GripMouse(edge, UIElement.PreviewMouseLeftButtonDownEvent, 2);
+                Drain();
+                Near(840, panel.ActualWidth);
+                Equal("450|270", File.ReadAllText(path));
+                warnedOnReset = ResizeWarning(w).IsVisible;
+                AssertResizeStatus(w, "Lista para responder");
+                double initial = panel.ActualHeight;
+                Submit(w, "pregunta");
+                Near(initial, panel.ActualHeight);
+                warnedAfterSubmit = ResizeWarning(w).IsVisible;
+                AssertResizeStatus(w, "Generando respuesta…");
+            }
+            GripMouse(edge, UIElement.PreviewMouseLeftButtonDownEvent, 2);
+            Drain();
+            Near(840, panel.ActualWidth);
+            Equal(false, File.Exists(path));
+            Equal(false, ResizeWarning(w).IsVisible);
+            Equal("save=True; reset=True; submit=True", "save=" + warnedOnSave + "; reset=" + warnedOnReset +
+                "; submit=" + warnedAfterSubmit);
+        }, workAreas: () => new[] { ResizeWork }, cursorScreenPosition: () => pointer, panelSizePath: path);
+    }
+
+    private static TextBlock ResizeWarning(Overlay w)
+    {
+        return Controls(w).OfType<TextBlock>().Single(t => AutomationProperties.GetName(t) == PanelSizeWarning);
+    }
+
+    private static void AssertResizeStatus(Overlay w, string expected)
+    {
+        Drain();
+        var status = Controls(w).OfType<TextBlock>().Single(t => AutomationProperties.GetAutomationId(t) == "VegaStatus");
+        var lamp = ((DockPanel)status.Parent).Children.OfType<Border>().Single();
+        if (!status.IsVisible || !lamp.IsVisible) throw new Exception("Resize warning hid the chat status or lamp");
+        Equal(expected, status.Text);
+        if (lamp.ActualWidth <= 0 || lamp.ActualHeight <= 0) throw new Exception("Activity lamp has no rendered area");
+        var ink = VisualTreeHelper.GetDrawing(status).Bounds;
+        if (ink.IsEmpty || ink.Right > status.ActualWidth + .01)
+            throw new Exception("Chat status ink " + ink + " exceeds " + status.RenderSize);
+        var statusBounds = ScreenBounds(w, status);
+        if (ScreenBounds(w, lamp).Right > statusBounds.Left + .01 || statusBounds.Right > ScreenBounds(w, ResizeWarning(w)).Left + .01)
+            throw new Exception("Chat status overlaps the lamp or warning");
+    }
+
+    private static void PanelResizeWidthOnlyRestoresRenderedSize()
+    {
+        string orbPath = Path.Combine(scratch, "shallow-orb");
+        string sizePath = Path.Combine(scratch, "shallow-panel");
+        File.WriteAllText(orbPath, "620|20");
+        // Use a work area below the preference minimum; Luz no longer grows from a short empty panel.
+        var work = new[] { new Rect(0, 0, 760, 156) };
+        Point? pointer = null;
+        Size committed = Size.Empty;
+        WithOverlay(w =>
+        {
+            Drain();
+            var panel = ChatPanel(w);
+            double width = panel.ActualWidth;
+            Near(132, panel.ActualHeight);
+            Resize(Grip(w, "Right"), ref pointer, new Vector(-20, 0));
+            committed = panel.RenderSize;
+            Near(width - 20, committed.Width);
+        }, workAreas: () => work, positionPath: orbPath, cursorScreenPosition: () => pointer, panelSizePath: sizePath);
+        string preference = File.ReadAllText(sizePath);
+        Equal(true, preference.EndsWith("|144", StringComparison.Ordinal));
+        WithOverlay(w =>
+        {
+            Drain();
+            Equal(committed, ChatPanel(w).RenderSize);
+            work[0] = new Rect(0, 0, 760, 360);
+            NotifyDisplayChange(w);
+            Near(committed.Width, ChatPanel(w).ActualWidth);
+            Near(144, ChatPanel(w).ActualHeight);
+            Equal(preference, File.ReadAllText(sizePath));
+        }, workAreas: () => work, positionPath: orbPath, panelSizePath: sizePath);
+    }
+
+    private static void PanelResizePreservesChat()
+    {
+        Point? pointer = null;
+        string blocked = Path.Combine(scratch, "blocked-panel-size");
+        File.WriteAllText(blocked, "unchanged");
+        WithOverlay(w =>
+        {
+            Submit(w, "pregunta original");
+            string reply = "inicio" + new string('\n', 100) + "final";
+            Complete(w, reply);
+            var panel = ChatPanel(w);
+            var viewer = Controls(w).OfType<ScrollViewer>().Single(v => v.IsVisible &&
+                v.VerticalScrollBarVisibility == ScrollBarVisibility.Auto);
+            viewer.ScrollToVerticalOffset(92);
+            Wait(() => viewer.VerticalOffset == 92);
+            var prompt = Controls(w).OfType<TextBox>().Single();
+            prompt.Text = "borrador";
+            var pin = FindPin(w);
+            pin.IsChecked = true;
+            double viewport = viewer.ViewportHeight;
+            double height = panel.ActualHeight;
+            Resize(Grip(w, "Top"), ref pointer, new Vector(0, -70));
+            Near(height + 70, panel.ActualHeight);
+            Equal(true, ResizeWarning(w).IsVisible);
+            Near(viewport + 70, viewer.ViewportHeight);
+            Equal(92d, viewer.VerticalOffset);
+            Equal(true, VisibleText(w, reply));
+            Equal(true, prompt.IsKeyboardFocused);
+            Equal("borrador", prompt.Text);
+            Equal(true, pin.IsChecked == true);
+            AssertControlsFit(w, "Enviar pregunta", "Recortar pantalla", "Seleccionar texto", "Fijar consulta",
+                "Cerrar (Esc)");
+            viewer.ScrollToEnd();
+            Wait(() => viewer.VerticalOffset == viewer.ScrollableHeight);
+            AssertControlsFit(w, "Reproducir de nuevo");
+            Resize(Grip(w, "Top"), ref pointer, new Vector(0, 70));
+            Near(height, panel.ActualHeight);
+            Equal(viewer.ScrollableHeight, viewer.VerticalOffset);
+        }, workAreas: () => new[] { ResizeWork }, cursorScreenPosition: () => pointer,
+            panelSizePath: Path.Combine(blocked, "panel-size.txt"));
+        Equal("unchanged", File.ReadAllText(blocked));
+    }
+
+    private static void PanelKeepsOrbBreathingRoom()
+    {
+        Point? pointer = null;
+        string path = Path.Combine(scratch, "spaced-panel-size");
+        WithOverlay(w =>
+        {
+            AssertDock(w, PrimaryWork.Right - 136 - 12, PrimaryWork.Bottom - 136d * 730 / 848 - 12);
+            var panel = ChatPanel(w);
+            var button = FindButton(w, "Orbe de Vega");
+            var ball = ScreenBounds(w, button);
+            var orb = ScreenBounds(w, Controls(w).OfType<Orb>().Single());
+            Near(orb.Left + orb.Width * .225, ball.Left);
+            Near(orb.Top + orb.Height * .18, ball.Top);
+            Near(orb.Width * .55, ball.Width);
+            Near(orb.Height * .64, ball.Height);
+            double initial = ball.Left - ScreenBounds(w, panel).Right;
+            FindButton(w, "Maximizar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Drain();
+            var maximized = ScreenBounds(w, panel);
+            Near(PrimaryWork.Left + 12, maximized.Left);
+            Near(PrimaryWork.Top + 12, maximized.Top);
+            Near(PrimaryWork.Bottom - 12, maximized.Bottom);
+            FindButton(w, "Restaurar tamaño").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Drain();
+            Near(initial, ball.Left - ScreenBounds(w, panel).Right);
+            Resize(Grip(w, "Right"), ref pointer, new Vector(-28, 0));
+            Near(initial + 28, ball.Left - ScreenBounds(w, panel).Right);
+            double dragging = double.NaN;
+            Resize(Grip(w, "Right"), ref pointer, new Vector(500, 0),
+                () => dragging = ball.Left - ScreenBounds(w, panel).Right);
+            double resized = ball.Left - ScreenBounds(w, panel).Right;
+            var finalBall = ScreenBounds(w, button);
+            Near(ball.Left, finalBall.Left);
+            Near(ball.Top, finalBall.Top);
+            Near(ball.Width, finalBall.Width);
+            Near(ball.Height, finalBall.Height);
+            var gaps = new[] { initial, ball.Left - maximized.Right, dragging, resized };
+            if (!gaps.All(gap => gap >= 12 && gap <= 16))
+                throw new Exception("Added gap from the old sphere edge (DIPs), default/maximized/dragging/committed: " +
+                    string.Join("/", gaps));
+        }, workAreas: () => new[] { PrimaryWork }, cursorScreenPosition: () => pointer, panelSizePath: path);
+    }
+
+    private static void PanelKeepsLegacyGapAtMinimumFit()
+    {
+        var work = new Rect(0, 0, 370, 245);
+        Point? pointer = null;
+        string path = Path.Combine(scratch, "minimum-gap-panel-size");
+        WithOverlay(w =>
+        {
+            AssertDock(w, work.Right - 136 - 12, work.Bottom - 136d * 730 / 848 - 12);
+            var panel = ChatPanel(w);
+            var ball = ScreenBounds(w, FindButton(w, "Orbe de Vega"));
+            Action verify = () =>
+            {
+                var bounds = ScreenBounds(w, panel);
+                Equal(true, bounds.Width >= 240 && bounds.Height >= 144);
+                Near(work.Left + 12, bounds.Left);
+                Near(work.Top + 12, bounds.Top);
+                Near(work.Bottom - 12, bounds.Bottom);
+                Near(ball.Left, bounds.Right);
+            };
+            verify();
+            FindButton(w, "Maximizar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Drain();
+            verify();
+            FindButton(w, "Restaurar tamaño").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Drain();
+            Resize(Grip(w, "Right"), ref pointer, new Vector(250, 0), verify);
+            verify();
+            Equal(false, File.Exists(path));
+        }, workAreas: () => new[] { work }, cursorScreenPosition: () => pointer, panelSizePath: path);
+    }
+
+    private static void PanelResizePrefersMinimumSlots()
+    {
+        AssertSlot(new Size(260, 650), new Rect(0, 0, 480, 650), new Rect(202.6, 287.5, 74.8, 75), 260, 275.5);
+    }
+
+    private static void PanelResizePrefersMinimumSlotsWithSmallOrb()
+    {
+        AssertSlot(new Size(240, 760), new Rect(0, 0, 360, 800), new Rect(156, 376, 48, 48), 240, 364);
+    }
+
+    private static void AssertSlot(Size saved, Rect work, Rect orb, double width, double height)
+    {
+        Rect bounds = PanelResize.Place(saved, work, orb, 12);
+        Equal(width, bounds.Width);
+        Equal(height, bounds.Height);
+        Equal(orb.Top, bounds.Bottom);
+        work.Inflate(-12, -12);
+        Equal(true, work.Contains(bounds));
+    }
+
+    private static void PanelResizeMinimumKeepsControlsReachable()
+    {
+        string path = Path.Combine(scratch, "minimum-panel-size.txt");
+        File.WriteAllText(path, "390|270");
+        Point? pointer = null;
+        WithOverlay(w =>
+        {
+            Submit(w, "pregunta");
+            Complete(w, "respuesta");
+            Controls(w).OfType<TextBox>().Single().Text = "borrador";
+            var panel = ChatPanel(w);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Resize(Grip(w, "BottomLeft"), ref pointer, new Vector(2000, -2000));
+                Near(240, panel.ActualWidth);
+                Near(144, panel.ActualHeight);
+                Equal("390|270", File.ReadAllText(path));
+                var warning = ResizeWarning(w);
+                Equal(true, warning.IsVisible);
+                Equal(PanelSizeWarning, warning.ToolTip);
+                Equal(true, warning.Focusable && ToolTipService.GetShowsToolTipOnKeyboardFocus(warning) == true);
+                AssertResizeStatus(w, "Respuesta disponible");
+                Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(warning));
+                var ink = VisualTreeHelper.GetDrawing(warning).Bounds;
+                if (ink.IsEmpty || !new Rect(warning.RenderSize).Contains(ink))
+                    throw new Exception("Warning text is clipped: " + ink + " in " + warning.RenderSize);
+                if (!ScreenBounds(w, panel).Contains(ScreenBounds(w, warning)))
+                    throw new Exception("Warning is outside the minimum panel: " + ScreenBounds(w, warning));
+                foreach (string name in new[] { "Escribe tu pregunta a Vega", "Enviar pregunta", "Recortar pantalla",
+                    "Seleccionar texto", "Dictar (demo sin grabación)", "Fijar consulta", "Minimizar al orbe",
+                    "Maximizar", "Cerrar (Esc)", "Reproducir de nuevo" })
+                {
+                    var control = Controls(w).OfType<Control>().Single(c => c.IsVisible && AutomationProperties.GetName(c) == name);
+                    if (!control.Focusable || !control.IsEnabled) throw new Exception("Control is not focusable: " + name);
+                    control.BringIntoView();
+                    Drain();
+                    if (!ScreenBounds(w, panel).Contains(ScreenBounds(w, control)))
+                        throw new Exception("Control is outside the minimum panel: " + name + ": " + ScreenBounds(w, control));
+                    var center = control.TranslatePoint(new Point(control.ActualWidth / 2, control.ActualHeight / 2), w);
+                    var hit = w.InputHitTest(center) as DependencyObject;
+                    if (hit != control && (hit == null || !control.IsAncestorOf(hit)))
+                        throw new Exception("Control is not reachable: " + name);
+                    var overlap = Rect.Intersect(ScreenBounds(w, warning), ScreenBounds(w, control));
+                    if (overlap.Width > .01 && overlap.Height > .01)
+                        throw new Exception("Resize warning overlaps: " + name);
+                }
+            }
+        }, workAreas: () => new[] { ResizeWork }, cursorScreenPosition: () => pointer, panelSizePath: path);
     }
 
     private static void OrbInvokesAndMoves()
@@ -443,6 +990,29 @@ internal static class OverlayTests
         });
     }
 
+    private static void LuzManualMinimizeIgnoresHover()
+    {
+        WithIdleOverlay((w, step) =>
+        {
+            var prompt = Controls(w).OfType<TextBox>().Single();
+            prompt.Text = "borrador";
+            FindButton(w, "Minimizar al orbe").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, prompt.IsVisible);
+            Equal(true, w.IsVisible);
+            var orb = FindButton(w, "Orbe de Vega");
+            Drain(); // The window moves to the orb before its new screen coordinates are available.
+            var sphere = OrbCenter(w);
+            step(0, sphere);
+            step(301, sphere);
+            if (prompt.IsVisible) throw new Exception("Hover reopened a manually minimized chat.");
+            orb.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, prompt.IsVisible);
+            Equal(true, prompt.IsKeyboardFocused);
+            Equal("borrador", prompt.Text);
+            Equal(0, LocalChat.Calls);
+        });
+    }
+
     private static void PinPausesFoldAndUnpinRestartsIdle()
     {
         WithIdleOverlay((w, step) =>
@@ -772,6 +1342,8 @@ internal static class OverlayTests
             Equal(true, Controls(w).OfType<TextBox>().Single().IsVisible);
             Equal(0, LocalChat.Calls);
             Equal(1, store.ReadThread(id).Turns.Length);
+            Equal(true, VisibleText(w, "pregunta guardada"));
+            Equal(true, VisibleText(w, "respuesta guardada"));
         }, store, expand: false);
     }
 
@@ -796,6 +1368,8 @@ internal static class OverlayTests
             Equal(0, history.ListThreads().Length);
             Submit(w, "Siguiente pregunta");
             Equal(null, LocalChat.ScreenText);
+            Equal(false, VisibleText(w, "Respuesta que cita: " + quote));
+            Equal(false, VisibleText(w, "Prefiero respuestas breves"));
             History();
             Complete(w, "Otra respuesta");
             Equal(1, history.ListThreads().Length);
@@ -894,12 +1468,17 @@ internal static class OverlayTests
         WithOverlay(w =>
         {
             Submit(w, "  ¿Y mañana?  ");
+            var draft = Controls(w).OfType<TextBox>().Single();
+            Equal("", draft.Text);
+            Equal(true, draft.IsKeyboardFocused);
+            Equal(true, VisibleText(w, "Generando respuesta…"));
             Equal("Ollama", LocalChat.Provider);
             Equal("local:small", LocalChat.Model);
             Equal("Eres Nova.\nEstilo de respuesta: Breve", LocalChat.System);
             Equal("¿Y mañana?", LocalChat.Question);
             ThreadPool.QueueUserWorkItem(delegate { LocalChat.Delta("¡Hola"); });
             Wait(() => VisibleText(w, "¡Hola"));
+            Equal(true, VisibleText(w, "Respondiendo…"));
             Equal(false, LocalChat.Completion.Task.IsCompleted);
             Equal(false, Controls(w).OfType<Button>().Any(b => b.IsVisible &&
                 AutomationProperties.GetName(b) == "Reproducir de nuevo"));
@@ -920,7 +1499,7 @@ internal static class OverlayTests
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent });
             Equal(true, LocalChat.Token.IsCancellationRequested);
             Equal(true, w.IsVisible);
-            Equal(true, VisibleText(w, "RESPUESTA DETENIDA"));
+            Equal(true, VisibleText(w, "Respuesta detenida"));
             Equal(true, VisibleText(w, partial));
             FindButton(w, "Enviar pregunta");
 
@@ -939,7 +1518,7 @@ internal static class OverlayTests
             LocalChat.Completion.SetException(new InvalidOperationException("Error atrasado"));
             Drain();
             Equal(true, VisibleText(w, partial));
-            Equal(true, VisibleText(w, "RESPUESTA DETENIDA"));
+            Equal(true, VisibleText(w, "Respuesta detenida"));
             Equal(false, VisibleText(w, "Error atrasado"));
 
             w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape)
@@ -951,7 +1530,7 @@ internal static class OverlayTests
             Equal(false, VisibleText(w, partial));
             Equal(false, VisibleText(w, "texto atrasado"));
             Equal(false, VisibleText(w, "Error atrasado"));
-            Equal(true, VisibleText(w, "LISTA PARA RESPONDER"));
+            Equal(true, VisibleText(w, "Lista para responder"));
         });
     }
 
@@ -968,7 +1547,7 @@ internal static class OverlayTests
             Wait(() => VisibleText(w, "respuesta parcial"));
             FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Equal(true, earlier.IsCancellationRequested);
-            Equal(true, VisibleText(w, "RESPUESTA DETENIDA"));
+            Equal(true, VisibleText(w, "Respuesta detenida"));
             Equal(true, VisibleText(w, "respuesta parcial"));
 
             SettingsStore.Current = new ChatSettings("Nova", "Breve", ChatProvider.Magnitude, "other:installed", "local:small");
@@ -988,7 +1567,7 @@ internal static class OverlayTests
             var input = Controls(w).OfType<TextBox>().Single();
             input.Text = "tercera";
             input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Enter)
-                { RoutedEvent = Keyboard.KeyDownEvent });
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
             Equal(true, second.IsCancellationRequested);
             Equal("tercera", LocalChat.Question);
             secondCompletion.SetCanceled();
@@ -1008,12 +1587,12 @@ internal static class OverlayTests
             Equal(true, VisibleText(w, "Respuesta completa."));
             var first = SpeechSynthesizer.Last;
             first.Complete();
-            Wait(() => VisibleText(w, "RESPUESTA DISPONIBLE"));
+            Wait(() => VisibleText(w, "Respuesta disponible"));
             FindButton(w, "Reproducir de nuevo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Equal("Respuesta completa.", SpeechSynthesizer.Spoken);
             Equal(false, ReferenceEquals(first, SpeechSynthesizer.Last));
             FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Equal(true, VisibleText(w, "RESPUESTA DISPONIBLE"));
+            Equal(true, VisibleText(w, "Respuesta disponible"));
             Equal(true, VisibleText(w, "Respuesta completa."));
             Equal(true, FindButton(w, "Reproducir de nuevo").IsEnabled);
         });
@@ -1094,9 +1673,9 @@ internal static class OverlayTests
             LocalChat.Delta("Respuesta para comprobar la geometría.");
             LocalChat.Completion.SetResult(true);
             Wait(() => SpeechSynthesizer.Spoken == "Respuesta para comprobar la geometría.");
-            AssertControlsFit(w, "Reproducir de nuevo", "Detener");
+            AssertControlsFit(w, "Detener lectura", "Detener");
             SpeechSynthesizer.Last.Complete();
-            Wait(() => VisibleText(w, "RESPUESTA DISPONIBLE"));
+            Wait(() => VisibleText(w, "Respuesta disponible"));
             AssertControlsFit(w, "Reproducir de nuevo", "Enviar pregunta");
         });
     }
@@ -1185,7 +1764,7 @@ internal static class OverlayTests
             Equal(false, input.CanUndo);
             Equal(false, VisibleText(w, "texto atrasado"));
             Equal(false, VisibleText(w, "respuesta anterior"));
-            Equal(true, VisibleText(w, "LISTA PARA RESPONDER"));
+            Equal(true, VisibleText(w, "Lista para responder"));
             Submit(w, "consulta nueva");
             History();
         });
@@ -1729,7 +2308,9 @@ internal static class OverlayTests
             Drain();
             Equal(false, VisibleText(w, "respuesta atrasada"));
             FindButton(w, "No guardar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            AssertCommandPrivate(w, "en curso", "respuesta");
+            AssertCommandPrivate(w, "en curso", "respuesta", previousReplies: 1);
+            Equal(false, VisibleText(w, "texto privado"));
+            Equal(true, VisibleText(w, "respuesta"));
             Equal("antes=respuesta", SavedTurns(history.ReadThread(history.ListThreads().Single().Id)));
             Submit(w, "después");
             Equal("Eres Nova Azul.\nEstilo de respuesta: Breve", LocalChat.System);
@@ -1831,23 +2412,25 @@ internal static class OverlayTests
                 Equal(request, LocalChat.Completion);
                 Equal(true, VisibleText(w, "Respuesta original"));
                 Equal(true, VisibleText(w, "¿Guardar este recuerdo?"));
-                Equal(2, Controls(w).OfType<TextBlock>().Count(t => t.IsVisible && t.Text == facts[i]));
+                // The first suggestion repeats a question already visible in the conversation.
+                Equal(i == 0 ? 3 : 2, Controls(w).OfType<TextBlock>().Count(t => t.IsVisible && t.Text == facts[i]));
                 Equal(false, FindButton(w, "Guardar recuerdo").IsDefault);
                 AssertControlsFit(w, "Guardar recuerdo", "No guardar", "Reproducir de nuevo");
                 Equal(0, accesses);
                 Equal(false, File.Exists(path));
-                FindButton(w, "Reproducir de nuevo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var read = LastReadButton(w);
+                read.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Equal("Respuesta original", SpeechSynthesizer.Spoken);
                 FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Equal(true, HasMemoryConfirmation(w));
-                FindButton(w, "Reproducir de nuevo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                read.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 FindButton(w, i == 2 ? "Guardar recuerdo" : "No guardar").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Equal(true, VisibleText(w, i == 2 ? "Recuerdo guardado en este equipo." : "No se guardó ningún recuerdo."));
                 Equal(false, HasMemoryConfirmation(w));
                 Equal(true, VisibleText(w, "Respuesta original"));
                 Equal("Respuesta original", SpeechSynthesizer.Spoken);
                 SpeechSynthesizer.Last.Complete();
-                Wait(() => VisibleText(w, "RESPUESTA DISPONIBLE"));
+                Wait(() => VisibleText(w, "Respuesta disponible"));
             }
             Equal(1, accesses);
             Equal(facts[2], store.List().Single().Text);
@@ -2075,7 +2658,7 @@ internal static class OverlayTests
                 return Task.FromResult(new[] { .1 });
             };
             Submit(w, "consulta sin coincidencias");
-            Wait(() => LocalChat.Calls != 0 || VisibleText(w, "NO SE PUDO RESPONDER"));
+            Wait(() => LocalChat.Calls != 0 || VisibleText(w, "No se pudo responder"));
             Equal(1, LocalChat.Calls);
             Equal("consulta sin coincidencias", LocalChat.Question);
             Equal(null, LocalChat.PersonalMemories);
@@ -2179,7 +2762,7 @@ internal static class OverlayTests
                 FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Wait(() => canceled.IsSet);
                 score.SetResult(new[] { 1.0 });
-                Equal(true, VisibleText(w, "RESPUESTA DETENIDA"));
+                Equal(true, VisibleText(w, "Respuesta detenida"));
                 Equal(0, LocalChat.Calls);
                 SettingsStore.Current.AutoSearch = false;
                 Submit(w, "reemplazo");
@@ -2261,7 +2844,7 @@ internal static class OverlayTests
 
                     Wait(() => LocalChat.Calls != 0 || VisibleText(w, issue));
                     if (LocalChat.Calls != 0) throw new Exception(outcome + ": sent to " + LocalChat.Provider);
-                    Equal(true, VisibleText(w, "NO SE PUDO RESPONDER"));
+                    Equal(true, VisibleText(w, "No se pudo responder"));
                     Equal(null, LocalChat.Question);
                     Equal(0, history.ListThreads().Length);
                     Equal("recuerdo no pertinente", memories.List().Single().Text);
@@ -2288,7 +2871,7 @@ internal static class OverlayTests
         Controls(window).OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
 
-    private static void AssertCommandPrivate(Overlay w, string previousQuestion, string previousSpeech = null)
+    private static void AssertCommandPrivate(Overlay w, string previousQuestion, string previousSpeech = null, int previousReplies = 0)
     {
         var input = Controls(w).OfType<TextBox>().Single();
         Equal("", input.Text);
@@ -2296,7 +2879,7 @@ internal static class OverlayTests
         Equal(false, input.CanRedo);
         Equal(previousQuestion, LocalChat.Question);
         Equal(previousSpeech, SpeechSynthesizer.Spoken);
-        Equal(false, Controls(w).OfType<Button>().Any(b => b.IsVisible &&
+        Equal(previousReplies, Controls(w).OfType<Button>().Count(b => b.IsVisible &&
             AutomationProperties.GetName(b) == "Reproducir de nuevo"));
     }
 
@@ -2306,7 +2889,7 @@ internal static class OverlayTests
         var input = Controls(w).OfType<TextBox>().Single();
         input.Text = text;
         input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Enter)
-            { RoutedEvent = Keyboard.KeyDownEvent });
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent });
         Drain();
     }
 
@@ -2329,9 +2912,10 @@ internal static class OverlayTests
         foreach (string delta in deltas) LocalChat.Delta(delta);
         LocalChat.Completion.SetResult(true);
         Wait(() => Controls(w).OfType<Button>().Any(b => b.IsVisible &&
-            AutomationProperties.GetName(b) == "Reproducir de nuevo"));
+            AutomationProperties.GetName(b) == "Detener lectura"));
+        Equal(string.Concat(deltas), SpeechSynthesizer.Spoken);
         SpeechSynthesizer.Last.Complete();
-        Wait(() => VisibleText(w, "RESPUESTA DISPONIBLE"));
+        Wait(() => VisibleText(w, "Respuesta disponible"));
     }
 
     private static void History(params string[] expected)
@@ -2349,7 +2933,8 @@ internal static class OverlayTests
         Drain();
         var rendered = new Rect(window.RenderSize);
         var buttons = Controls(window).OfType<ButtonBase>().Where(b => b.IsVisible).ToArray();
-        var controls = buttonNames.Select(name => (FrameworkElement)buttons.Single(b => AutomationProperties.GetName(b) == name))
+        var controls = buttonNames.Select(name => name == "Reproducir de nuevo" ? LastReadButton(window) :
+            (FrameworkElement)buttons.Single(b => AutomationProperties.GetName(b) == name))
             .Concat(Controls(window).OfType<TextBox>());
         var clipped = new List<string>();
         foreach (var control in controls)
@@ -2365,7 +2950,7 @@ internal static class OverlayTests
     private static void WithOverlay(Action<Overlay> test, HistoryStore historyStore = null, Func<MemoryStore> memoryStore = null,
         bool expand = true, Func<Window, bool, Task<string>> pickScreen = null,
         Func<Rect[]> workAreas = null, string positionPath = null, Func<Point?> cursorScreenPosition = null,
-        Func<long> idleMilliseconds = null)
+        Func<long> idleMilliseconds = null, string panelSizePath = null)
     {
         LocalChat.Question = null;
         LocalChat.ScreenText = null;
@@ -2379,7 +2964,7 @@ internal static class OverlayTests
         historyStore = historyStore ?? new HistoryStore(Path.Combine(scratch, "unused", "history.sqlite3"));
         var w = new Overlay(historyStore, memoryStore ?? (() => { throw new Exception("Unexpected personal memory store access"); }),
             pickScreen ?? ((window, mode) => { throw new Exception("Unexpected screen selection"); }), workAreas, positionPath,
-            cursorScreenPosition ?? (() => null), idleMilliseconds);
+            cursorScreenPosition ?? (() => null), idleMilliseconds, panelSizePath);
         try
         {
             w.InvokeFrom(new Point(0, 0));
@@ -2406,6 +2991,11 @@ internal static class OverlayTests
         Controls(w).OfType<TextBox>().Single().Text = text;
         FindButton(w, "Enviar pregunta").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Drain();
+    }
+
+    private static Button LastReadButton(Overlay w)
+    {
+        return Controls(w).OfType<Button>().Last(b => b.IsVisible && AutomationProperties.GetName(b) == "Reproducir de nuevo");
     }
 
     private static Button FindButton(Overlay w, string name)
