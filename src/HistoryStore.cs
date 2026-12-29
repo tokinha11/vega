@@ -9,15 +9,20 @@ namespace Vega
     internal sealed class HistoryThread
     {
         public HistoryThread(ChatProvider provider, string modelId, Tuple<string, string>[] turns)
+            : this(provider, modelId, turns, null) { }
+
+        internal HistoryThread(ChatProvider provider, string modelId, Tuple<string, string>[] turns, long? lastTurnId)
         {
             Provider = provider;
             ModelId = modelId;
             Turns = turns;
+            LastTurnId = lastTurnId;
         }
 
         public ChatProvider Provider { get; private set; }
         public string ModelId { get; private set; }
         public Tuple<string, string>[] Turns { get; private set; }
+        public long? LastTurnId { get; private set; }
     }
 
     internal sealed class HistoryThreadSummary
@@ -112,7 +117,7 @@ namespace Vega
             if (!Exists()) return null;
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
             using (var query = db.Prepare(
-                "SELECT t.provider, t.model, p.question, p.answer FROM threads t JOIN turns p ON p.thread_id = t.id " +
+                "SELECT t.provider, t.model, p.question, p.answer, p.id FROM threads t JOIN turns p ON p.thread_id = t.id " +
                 "WHERE t.id = ?1 ORDER BY p.id"))
             {
                 query.Bind(1, id.ToByteArray());
@@ -122,13 +127,24 @@ namespace Vega
                 var provider = owner == "Ollama" ? ChatProvider.Ollama : ChatProvider.Magnitude;
                 string modelId = Unprotect(query.Blob(1));
                 var turns = new List<Tuple<string, string>>();
-                do { turns.Add(Tuple.Create(Unprotect(query.Blob(2)), Unprotect(query.Blob(3)))); }
+                long lastTurnId;
+                do
+                {
+                    turns.Add(Tuple.Create(Unprotect(query.Blob(2)), Unprotect(query.Blob(3))));
+                    lastTurnId = query.Integer(4);
+                }
                 while (query.Read());
-                return new HistoryThread(provider, modelId, turns.ToArray());
+                return new HistoryThread(provider, modelId, turns.ToArray(), lastTurnId);
             }
         }
 
         public Guid CreateThread(ChatProvider provider, string modelId, string question, string answer)
+        {
+            long turnId;
+            return CreateThread(provider, modelId, question, answer, out turnId);
+        }
+
+        public Guid CreateThread(ChatProvider provider, string modelId, string question, string answer, out long turnId)
         {
             if (provider != ChatProvider.Magnitude && provider != ChatProvider.Ollama)
                 throw new ArgumentOutOfRangeException("provider");
@@ -139,7 +155,7 @@ namespace Vega
             var reply = Protect(answer, "answer");
             var id = Guid.NewGuid();
             var key = id.ToByteArray();
-            long? turnId;
+            long savedTurnId;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.Create))
             {
@@ -158,9 +174,10 @@ namespace Vega
                     write.Bind(3, model);
                     write.Execute();
                 }
-                turnId = WriteTurn(db, key, prompt, reply);
+                savedTurnId = WriteTurn(db, key, prompt, reply).Value;
                 db.Execute("COMMIT");
             }
+            turnId = savedTurnId;
             NotifySaved(turnId);
             return id;
         }
@@ -168,18 +185,60 @@ namespace Vega
         // A missing ID is never recreated, including when a thread was deleted by another store.
         public bool AppendTurn(Guid id, string question, string answer)
         {
+            long? turnId;
+            return AppendTurn(id, question, answer, out turnId);
+        }
+
+        public bool AppendTurn(Guid id, string question, string answer, out long? turnId)
+        {
             var prompt = Protect(question, "question");
             var reply = Protect(answer, "answer");
+            turnId = null;
             if (!Exists()) return false;
-            long? turnId;
+            long? savedTurnId;
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
             {
                 db.Execute("BEGIN IMMEDIATE");
-                turnId = WriteTurn(db, id.ToByteArray(), prompt, reply);
+                savedTurnId = WriteTurn(db, id.ToByteArray(), prompt, reply);
+                db.Execute("COMMIT");
+            }
+            turnId = savedTurnId;
+            NotifySaved(turnId);
+            return turnId.HasValue;
+        }
+
+        public bool TryReplaceLastAnswer(Guid id, long turnId, string expectedQuestion, string expectedAnswer, string answer)
+        {
+            if (expectedQuestion == null) throw new ArgumentNullException("expectedQuestion");
+            if (expectedAnswer == null) throw new ArgumentNullException("expectedAnswer");
+            if (answer == null) throw new ArgumentNullException("answer");
+            if (turnId <= 0 || !Exists()) return false;
+
+            using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+            {
+                db.Execute("BEGIN IMMEDIATE");
+                using (var current = db.Prepare("SELECT p.question, p.answer FROM threads t JOIN turns p " +
+                    "ON p.thread_id = t.id AND p.id = t.last_turn WHERE t.id = ?1 AND p.id = ?2 " +
+                    "AND p.id = (SELECT MAX(id) FROM turns WHERE thread_id = t.id)"))
+                {
+                    current.Bind(1, id.ToByteArray());
+                    current.Bind(2, turnId);
+                    if (!current.Read() || Unprotect(current.Blob(0)) != expectedQuestion ||
+                        Unprotect(current.Blob(1)) != expectedAnswer || answer == expectedAnswer) return false;
+                }
+                // Keep the original turn and activity metadata. The existing vector UPDATE trigger
+                // invalidates any cached vector in the same transaction, before reindexing is queued.
+                using (var update = db.Prepare("UPDATE turns SET answer = ?2 WHERE id = ?1"))
+                {
+                    update.Bind(1, turnId);
+                    update.Bind(2, Protect(answer, "answer"));
+                    update.Execute();
+                }
+                if (!db.Changed) return false;
                 db.Execute("COMMIT");
             }
             NotifySaved(turnId);
-            return turnId.HasValue;
+            return true;
         }
 
         private void NotifySaved(long? id)

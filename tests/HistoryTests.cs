@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -28,8 +29,12 @@ internal static class HistoryTests
             + Run("thread read recovers a hot journal without a new save", delegate { Recover(root, false); })
             + Run("search pages by newest turn and survives deletion of the cursor", delegate { SearchPages(root); })
             + Run("search bounds pages and keeps both Unicode excerpts", delegate { SearchLimits(root); })
+            + Run("save and resume expose the exact persisted turn ID", delegate { SaveIdentity(root); })
+            + Run("replacement keeps one encrypted answer and preserves thread activity", delegate { ReplaceAnswer(root); })
+            + Run("stale, deleted, unchanged and malformed replacements do not mutate history", delegate { RejectReplacement(root); })
+            + Run("replacement rolls back after a failed write and rejects unreadable data", delegate { ReplacementFailure(root); })
             + Run("unreadable search turns retain their IDs without blocking older results", delegate { SearchUnreadable(root); });
-        Console.WriteLine("{0} passed, {1} failed", 12 - failed, failed);
+        Console.WriteLine("{0} passed, {1} failed", 16 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -303,6 +308,171 @@ internal static class HistoryTests
         Equal(original[2].Id, next[0].Id);
         Equal("readable\nreply", next[0].Text);
     }
+
+    private static void SaveIdentity(string root)
+    {
+        string path = Path.Combine(root, "save-identity.sqlite3");
+        var store = new HistoryStore(path);
+        long first;
+        Guid id = store.CreateThread(ChatProvider.Ollama, "chat", "same question", "same answer", out first);
+        Equal(store.ReadSearchPage(null, 1).Single().Id, first);
+        Equal((long?)first, new HistoryStore(path).ReadThread(id).LastTurnId);
+
+        long? appended;
+        Equal(true, store.AppendTurn(id, "same question", "same answer", out appended));
+        store.CreateThread(ChatProvider.Magnitude, "other", "same question", "same answer");
+        var page = store.ReadSearchPage(null, 3);
+        Equal((long?)page[1].Id, appended);
+        Equal(first, page[2].Id);
+        var resumed = new HistoryStore(path).ReadThread(id);
+        Equal(appended, resumed.LastTurnId);
+        Equal(Tuple.Create("same question", "same answer"), resumed.Turns.Last());
+        Equal(true, store.DeleteThread(id));
+        Equal(false, store.AppendTurn(id, "same question", "same answer", out appended));
+        Equal(null, appended);
+    }
+
+    private static void ReplaceAnswer(string root)
+    {
+        string path = Path.Combine(root, "replace.sqlite3");
+        var store = new HistoryStore(path);
+        const string question = "same question";
+        const string original = "same answer";
+        const string selected = "**Selección privada**\nA😀";
+        Guid id = store.CreateThread(ChatProvider.Ollama, "chat", question, original);
+        Equal(true, store.AppendTurn(id, question, original));
+        Guid other = store.CreateThread(ChatProvider.Magnitude, "other", question, original);
+        var summaries = store.ListThreads();
+        var page = store.ReadSearchPage(null, 3);
+        long target = page[1].Id;
+        int notifications = 0;
+        Action<string, long> saved = (database, turn) => {
+            Equal(path, database);
+            Equal(target, turn);
+            Equal(question + "\n" + selected, new HistoryStore(path).ReadSearchPage(null, 3)[1].Text);
+            notifications++;
+        };
+        HistoryStore.TurnSaved += saved;
+        try { Equal(true, store.TryReplaceLastAnswer(id, target, question, original, selected)); }
+        finally { HistoryStore.TurnSaved -= saved; }
+        Equal(1, notifications);
+
+        store = new HistoryStore(path);
+        var resumed = store.ReadThread(id);
+        Equal(ChatProvider.Ollama, resumed.Provider);
+        Equal("chat", resumed.ModelId);
+        Equal((long?)target, resumed.LastTurnId);
+        Equal(true, resumed.Turns.SequenceEqual(new[] { Tuple.Create(question, original), Tuple.Create(question, selected) }));
+        Equal(Tuple.Create(question, original), store.ReadThread(other).Turns.Single());
+        Equal(true, summaries.Select(SummaryFields).SequenceEqual(store.ListThreads().Select(SummaryFields)));
+        Equal(true, new[] {
+            PassageFields(page[0]), Tuple.Create(target, question + "\n" + selected), PassageFields(page[2])
+        }.SequenceEqual(store.ReadSearchPage(null, 4).Select(PassageFields)));
+        byte[] data = File.ReadAllBytes(path);
+        NotPresent(data, Encoding.UTF8.GetBytes(selected));
+        NotPresent(data, Encoding.Unicode.GetBytes(selected));
+    }
+
+    private static void RejectReplacement(string root)
+    {
+        string path = Path.Combine(root, "reject", "history.sqlite3");
+        var store = new HistoryStore(path);
+        int notifications = 0;
+        Action<string, long> saved = (_, __) => notifications++;
+        HistoryStore.TurnSaved += saved;
+        try
+        {
+            Equal(false, store.TryReplaceLastAnswer(Guid.NewGuid(), 1, "q", "a", "new"));
+            Equal(false, Directory.Exists(Path.GetDirectoryName(path)));
+        }
+        finally { HistoryStore.TurnSaved -= saved; }
+
+        Guid id = store.CreateThread(ChatProvider.Ollama, "chat", "q", "a");
+        long old = store.ReadSearchPage(null, 1).Single().Id;
+        Equal(true, store.AppendTurn(id, "q", "a"));
+        long last = store.ReadSearchPage(null, 1).Single().Id;
+        Guid deleted = store.CreateThread(ChatProvider.Magnitude, "other", "q", "a");
+        long reused = store.ReadSearchPage(null, 1).Single().Id;
+        Equal(true, store.DeleteThread(deleted));
+        store.CreateThread(ChatProvider.Magnitude, "other", "q", "a");
+        Equal(reused, store.ReadSearchPage(null, 1).Single().Id);
+        var unchanged = Snapshot(store);
+        HistoryStore.TurnSaved += saved;
+        try
+        {
+            Equal(false, store.TryReplaceLastAnswer(id, old, "q", "a", "new"));
+            Equal(false, store.TryReplaceLastAnswer(id, reused, "q", "a", "new"));
+            Equal(false, store.TryReplaceLastAnswer(deleted, reused, "q", "a", "new"));
+            Equal(false, store.TryReplaceLastAnswer(id, 0, "q", "a", "new"));
+            Equal(false, store.TryReplaceLastAnswer(id, last, "Q", "a", "new"));
+            Equal(false, store.TryReplaceLastAnswer(id, last, "q", "A", "new"));
+            Equal(false, store.TryReplaceLastAnswer(id, last, "q", "a", "a"));
+            Throws<ArgumentNullException>(() => store.TryReplaceLastAnswer(id, last, null, "a", "new"));
+            Throws<ArgumentNullException>(() => store.TryReplaceLastAnswer(id, last, "q", null, "new"));
+            Throws<ArgumentNullException>(() => store.TryReplaceLastAnswer(id, last, "q", "a", null));
+            Throws<EncoderFallbackException>(() => store.TryReplaceLastAnswer(id, last, "q", "a", "\ud800"));
+        }
+        finally { HistoryStore.TurnSaved -= saved; }
+        unchanged();
+        Equal(0, notifications);
+    }
+
+    private static void ReplacementFailure(string root)
+    {
+        string path = Path.Combine(root, "replace-fails.sqlite3");
+        var store = new HistoryStore(path);
+        Guid id = store.CreateThread(ChatProvider.Ollama, "chat", "q", "a");
+        long turn = store.ReadSearchPage(null, 1).Single().Id;
+        var unchanged = Snapshot(store);
+        using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+            db.Execute("CREATE TRIGGER reject_answer AFTER UPDATE OF answer ON turns " +
+                "BEGIN SELECT RAISE(FAIL, 'test write failure'); END");
+        int notifications = 0;
+        Action<string, long> saved = (_, __) => notifications++;
+        HistoryStore.TurnSaved += saved;
+        try
+        {
+            Throws<IOException>(() => store.TryReplaceLastAnswer(id, turn, "q", "a", "new"));
+            unchanged();
+            using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
+            {
+                db.Execute("DROP TRIGGER reject_answer");
+                db.Execute("UPDATE turns SET answer = X'00'");
+            }
+            var summary = SummaryFields(store.ListThreads().Single());
+            Throws<CryptographicException>(() => store.TryReplaceLastAnswer(id, turn, "q", "a", "new"));
+            Throws<CryptographicException>(() => store.ReadThread(id));
+            Equal(summary, SummaryFields(store.ListThreads().Single()));
+            Equal(Tuple.Create(turn, (string)null), PassageFields(store.ReadSearchPage(null, 2).Single()));
+        }
+        finally { HistoryStore.TurnSaved -= saved; }
+        Equal(0, notifications);
+    }
+
+    private static Action Snapshot(HistoryStore store)
+    {
+        var summaries = store.ListThreads().Select(SummaryFields).ToArray();
+        var passages = store.ReadSearchPage(null, 32).Select(PassageFields).ToArray();
+        var threads = summaries.Select(row => store.ReadThread(row.Item1)).ToArray();
+        return () => {
+            Equal(true, summaries.SequenceEqual(store.ListThreads().Select(SummaryFields)));
+            Equal(true, passages.SequenceEqual(store.ReadSearchPage(null, 32).Select(PassageFields)));
+            for (int i = 0; i < threads.Length; i++)
+            {
+                var current = store.ReadThread(summaries[i].Item1);
+                Equal(threads[i].Provider, current.Provider);
+                Equal(threads[i].ModelId, current.ModelId);
+                Equal(threads[i].LastTurnId, current.LastTurnId);
+                Equal(true, threads[i].Turns.SequenceEqual(current.Turns));
+            }
+        };
+    }
+
+    private static Tuple<Guid, DateTime, string> SummaryFields(HistoryThreadSummary row)
+    { return Tuple.Create(row.Id, row.UpdatedUtc, row.FirstQuestion); }
+
+    private static Tuple<long, string> PassageFields(HistoryPassage row)
+    { return Tuple.Create(row.Id, row.Text); }
 
     private static void LeaveHotJournal(string path)
     {

@@ -7,7 +7,7 @@ internal static class VectorIndexTests
 {
     private static int Main(string[] args)
     {
-        Action<Fixture>[] cases = { Absent, Reopen, Invalidation, Binding, Corruption, InvalidVectors, ConcurrentMutation };
+        Action<Fixture>[] cases = { Absent, Reopen, Invalidation, Binding, Corruption, InvalidVectors, ConcurrentMutation, AnswerReplacement };
         int failed = 0;
         foreach (var test in cases)
         {
@@ -172,6 +172,41 @@ internal static class VectorIndexTests
         Equal(null, index.ReadTurn(turn));
         Equal(true, index.FillTurn(turn, text => { Equal("reemplazo\nrespuesta", text); return Vector(0, 1); }));
         Equal(1f, index.ReadTurn(turn)[1]);
+    }
+
+    private static void AnswerReplacement(Fixture f)
+    {
+        var index = f.Open();
+        Guid thread = f.History.CreateThread(ChatProvider.Magnitude, "modelo", "pregunta", "anterior");
+        long turn = f.History.ReadSearchPage(null, 1).Single().Id;
+        f.History.CreateThread(ChatProvider.Magnitude, "modelo", "otra", "respuesta");
+        long other = f.History.ReadSearchPage(null, 1).Single().Id;
+        Equal(true, index.FillTurn(turn, _ => Vector(1, 0)));
+        Equal(true, index.FillTurn(other, _ => Vector(1, 0)));
+
+        Equal(false, f.History.TryReplaceLastAnswer(thread, turn, "pregunta", "anterior", "anterior"));
+        string text;
+        Equal(1f, index.ReadTurn(turn, out text)[0]);
+        Equal("pregunta\nanterior", text);
+        Equal(true, f.History.TryReplaceLastAnswer(thread, turn, "pregunta", "anterior", "nueva"));
+        Equal(null, index.ReadTurn(turn, out text));
+        Equal(null, text);
+        Equal(1f, index.ReadTurn(other)[0]);
+
+        Equal(false, index.FillTurnExcerpt(turn, document => {
+            Equal("pregunta\nnueva", document);
+            Equal(true, f.History.TryReplaceLastAnswer(thread, turn, "pregunta", "nueva", "elegida"));
+            return Vector(1, 0);
+        }, null));
+        index = f.Open();
+        Equal(null, index.ReadTurn(turn, out text));
+        Equal(null, text);
+        Equal(true, index.FillTurnExcerpt(turn, document => {
+            Equal("pregunta\nelegida", document);
+            return Vector(0, 1);
+        }, null));
+        Equal(1f, index.ReadTurn(turn, out text)[1]);
+        Equal("pregunta\nelegida", text);
     }
 
     private static float[] Unexpected(string text) { throw new Exception("Unexpected encoding: " + text); }

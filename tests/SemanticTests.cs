@@ -16,7 +16,8 @@ internal static class SemanticTests
             + Run("empty sources create nothing; low scores do not become results", () => Empty(args[0]))
             + Run("reserved model never contacts Ollama when unavailable", () => EmbeddedUnavailable(args[0]))
             + Run("registered local search handles both modes without replacing Ollama", () => EmbeddedDispatch(args[0]));
-        Console.WriteLine("{0} passed, {1} failed", 6 - failed, failed);
+        failed += Run("manual and automatic search only score the selected answer after replacement", () => Replacement(args[0]));
+        Console.WriteLine("{0} passed, {1} failed", 7 - failed, failed);
         return failed == 0 ? 0 : 1;
     }
 
@@ -175,6 +176,28 @@ internal static class SemanticTests
             finally { SemanticSearch.EmbeddedLookup = null; }
         }
         Equal("recuerdo sintético", memories.List().Single().Text);
+    }
+
+    private static void Replacement(string root)
+    {
+        var memories = new MemoryStore(Path.Combine(root, "replace", "memories.db"));
+        var history = new HistoryStore(Path.Combine(root, "replace", "history.db"));
+        Guid thread = history.CreateThread(ChatProvider.Magnitude, "chat", "pregunta", "anterior");
+        long turn = history.ReadSearchPage(null, 1).Single().Id;
+        string expected = "pregunta\nanterior";
+        var chat = new LocalChat { Score = (m, q, texts, c) => {
+            Equal(expected, texts.Single());
+            return new[] { .9 };
+        } };
+        Action<bool> search = automatic =>
+            Equal("Historial: " + expected, SemanticSearch.FindAsync(chat, memories, history, "embedding",
+                "consulta", automatic, CancellationToken.None).GetAwaiter().GetResult().Single());
+        search(false);
+        search(true);
+        Equal(true, history.TryReplaceLastAnswer(thread, turn, "pregunta", "anterior", "elegida"));
+        expected = "pregunta\nelegida";
+        search(false);
+        search(true);
     }
 
     private static int Run(string name, Action test)
