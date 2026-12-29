@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -374,17 +375,20 @@ namespace Vega
         private sealed class LuzEntry
         {
             internal readonly StackPanel View = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
-            internal readonly TextBlock Reply = Text("", 15, Ink);
+            private readonly MarkdownReply reply;
+            private readonly ReplyCopy copyReply;
+            private StringBuilder replyBuffer = new StringBuilder();
+            internal string RawReply { get; private set; }
             internal readonly TextBlock Notice = Text("", 14, Muted);
             internal readonly TextBlock ScreenSource = Text("Texto de pantalla", 12, Muted);
             internal readonly TextBlock Waiting = Text("Pensando…", 14, Muted);
             internal readonly Button Read;
             internal bool Retain;
 
-            internal LuzEntry(string question, DateTime? time)
+            internal LuzEntry(string question, DateTime? time, Action<string> copyText)
             {
+                reply = new MarkdownReply(Ink, body => ReplyCopy.Code(body, copyText));
                 View.Tag = this;
-                Reply.LineHeight = 24;
                 Notice.Visibility = ScreenSource.Visibility = Waiting.Visibility = Visibility.Collapsed;
                 if (question.Length != 0)
                 {
@@ -407,7 +411,7 @@ namespace Vega
                 var answer = new StackPanel();
                 if (question.Length != 0) answer.Children.Add(Meta("Vega", time, HorizontalAlignment.Left));
                 answer.Children.Add(Waiting);
-                answer.Children.Add(Reply);
+                answer.Children.Add(reply);
                 answer.Children.Add(Notice);
                 Read = MakeButton("Reproducir de nuevo", null, 36, 34, 8, Brushes.Transparent, Brushes.Transparent, Hover);
                 Read.Tag = this;
@@ -417,9 +421,27 @@ namespace Vega
                 ScreenSource.Margin = new Thickness(0, 0, 9, 0);
                 tools.Children.Add(ScreenSource);
                 tools.Children.Add(Read);
+                copyReply = new ReplyCopy("Copiar respuesta completa", "Respuesta copiada", () => RawReply, copyText);
+                copyReply.Button.Visibility = Visibility.Collapsed;
+                tools.Children.Add(copyReply.Button);
                 answer.Children.Add(tools);
+                answer.Children.Add(copyReply.Feedback);
                 assistant.Children.Add(answer);
                 View.Children.Add(assistant);
+            }
+
+            internal void AppendReply(string delta)
+            {
+                replyBuffer.Append(delta);
+                reply.Append(delta);
+            }
+
+            internal void FinishReply()
+            {
+                RawReply = replyBuffer.ToString();
+                replyBuffer = null;
+                reply.Finish();
+                if (RawReply.Length != 0) copyReply.Button.Visibility = Visibility.Visible;
             }
 
             internal void SetReading(bool reading)

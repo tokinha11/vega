@@ -90,6 +90,7 @@ namespace Vega
         private readonly Button rejectMemory;
         private bool suggestingMemory, maximized;
         private readonly Func<MemoryStore> memoryStore;
+        private readonly Action<string> copyText;
         private readonly LocalChat chat = new LocalChat();
         private readonly Conversation conversation = new Conversation();
         private HistoryStore historyStore;
@@ -107,8 +108,10 @@ namespace Vega
 
         internal Overlay(HistoryStore historyStore, Func<MemoryStore> memoryStore = null,
             Func<Window, bool, Task<string>> pickScreen = null, Func<Rect[]> workAreas = null, string positionPath = null,
-            Func<Point?> cursorScreenPosition = null, Func<long> idleMilliseconds = null, string panelSizePath = null)
+            Func<Point?> cursorScreenPosition = null, Func<long> idleMilliseconds = null, string panelSizePath = null,
+            Action<string> copyText = null)
         {
+            this.copyText = copyText ?? Clipboard.SetText;
             if (idleMilliseconds == null)
             {
                 var clock = Stopwatch.StartNew();
@@ -296,7 +299,8 @@ namespace Vega
             {
                 conversation.Add(turn.Item1, turn.Item2, id);
                 BeginEntry(turn.Item1, null);
-                activeEntry.Reply.Text = turn.Item2;
+                activeEntry.AppendReply(turn.Item2);
+                activeEntry.FinishReply();
                 CompleteEntry(retain: true);
             }
             answerBody.ScrollToEnd();
@@ -871,7 +875,7 @@ namespace Vega
         private void BeginEntry(string text, DateTime? time)
         {
             ClearTransientEntry();
-            activeEntry = new LuzEntry(text, time);
+            activeEntry = new LuzEntry(text, time, copyText);
             activeEntry.Read.Click += delegate(object sender, RoutedEventArgs e)
             {
                 var entry = (LuzEntry)((Button)sender).Tag;
@@ -986,7 +990,7 @@ namespace Vega
                                 activeEntry.Waiting.Visibility = Visibility.Collapsed;
                                 SetLuzStatus("Respondiendo…", "#EBBDFF");
                             }
-                            activeEntry.Reply.Inlines.Add(new System.Windows.Documents.Run(delta));
+                            activeEntry.AppendReply(delta);
                             if (follow) answerBody.ScrollToEnd();
                         })), pending.Token, conversation.Snapshot(), personalMemories, reviewedText);
                 }
@@ -1004,8 +1008,9 @@ namespace Vega
                     bool shouldSave = savePendingTurn;
                     bool couldSuggest = suggestPendingTurn;
                     savePendingTurn = suggestPendingTurn = false;
+                    FinishActiveReply();
                     if (failure != null) { ShowIssue(failure); return; }
-                    string reply = activeEntry.Reply.Text;
+                    string reply = activeEntry.RawReply;
                     bool propose = couldSuggest && MemoryCommand.IsSuggestion(text);
                     var current = shouldSave || propose ? ReadSettings() : null;
                     Guid? threadId = shouldSave ? SaveTurn(settings, current, text, reply) : null;
@@ -1137,8 +1142,19 @@ namespace Vega
             var previous = request;
             request = null;
             savePendingTurn = suggestPendingTurn = false;
-            if (previous != null) previous.Cancel();
+            if (previous != null)
+            {
+                previous.Cancel();
+                FinishActiveReply();
+            }
             ReleaseVoice();
+        }
+
+        private void FinishActiveReply()
+        {
+            bool follow = answerBody.VerticalOffset >= answerBody.ScrollableHeight - .01;
+            activeEntry.FinishReply();
+            if (follow) answerBody.ScrollToEnd();
         }
 
         private void ReleaseVoice()
@@ -1159,7 +1175,7 @@ namespace Vega
         private void Speak(LuzEntry entry)
         {
             ReleaseVoice();
-            if (TryVoice(entry.Reply.Text))
+            if (TryVoice(entry.RawReply))
             {
                 readingEntry = entry;
                 entry.SetReading(true);

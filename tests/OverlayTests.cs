@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Speech.Synthesis;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,6 +10,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -34,6 +36,9 @@ internal static class OverlayTests
             HistoryResumeRevealsPanel, ScreenContextPreview, ReviewedTextIsSingleUse, FoldedChatErrorReopensPanel,
             StreamAndDismiss, StopAndReplace, SpeakAndReplay, BlankModel, SettingsError,
             ProviderError, StreamingControlsFit, CompletedControlsFit, KeepsOnlySuccessfulTurns, BoundsHistory,
+            MarkdownStreamsAndStops, MarkdownLayoutAndCode, MarkdownKeepsRawAndPrivate, MarkdownBlockSpacing,
+            MarkdownFencesDoNotDependOnLanguage, MarkdownBoldKeepsIsolatedAsterisks, MarkdownTableKeepsEscapedPipes,
+            ReplyCopyUsesExactText, ReplyCopyFollowsStreamingAndResume, ReplyCopyFeedbackIsLocalAndTemporary,
             NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears,
             SavesOnlyOptedInCompletions, OptOutInvalidatesPendingSave, NewConversationDetachesSavedThread,
             BrowseAndResumeExplicitly, BrowseUnreadablePreview, DeleteClearsOnlyActiveThread, DeleteAfterOptOutClearsContext,
@@ -65,14 +70,16 @@ internal static class OverlayTests
         WithOverlay(w =>
         {
             Submit(w, "Si falla el pago, ¿qué pasa con el pedido y el stock?");
-            Complete(w, "La saga deshace los pasos que sí se completaron, empezando por el más reciente.\n\n" +
-                "1. Libera el stock reservado. Las unidades vuelven a estar disponibles.\n" +
-                "2. Cancela el pedido para que no quede pendiente de un pago que falló.\n\n" +
-                "No hay ningún cargo que devolver: el pago nunca llegó a completarse.");
+            Complete(w, "## Compensar un pago fallido\n\n" +
+                "La saga deshace **solo los pasos completados**, empezando por el más reciente.\n\n" +
+                "1. Libera el stock reservado.\n2. Cancela el pedido pendiente.\n\n" +
+                "| Paso | Efecto |\n| --- | --- |\n| Stock | Disponible |\n| Pedido | Cancelado |\n\n" +
+                "```csharp\n// El pago no llegó a completarse.\nif (!paid) await CancelOrder(\"pago fallido\");\n```\n\n" +
+                "- No hay ningún cargo que devolver.");
             var frame = new DispatcherFrame();
             w.IsVisibleChanged += delegate { if (!w.IsVisible) frame.Continue = false; };
             Dispatcher.PushFrame(frame);
-        }, pickScreen: (window, mode) => Task.FromResult<string>(null));
+        }, pickScreen: (window, mode) => Task.FromResult<string>(null), copyText: new FakeClipboard().Write);
         return 0;
     }
 
@@ -107,7 +114,7 @@ internal static class OverlayTests
             Submit(w, "Pregunta dos");
             Complete(w, "Respuesta dos");
             var wanted = new[] { "Tú", "Pregunta uno", "Vega", "Respuesta uno", "Tú", "Pregunta dos", "Vega", "Respuesta dos" };
-            var actual = Controls(w).OfType<TextBlock>().Where(x => x.IsVisible && wanted.Contains(x.Text)).Select(x => x.Text);
+            var actual = Controls(w).OfType<TextBlock>().Where(x => x.IsVisible).Select(RenderedText).Where(wanted.Contains);
             Equal(string.Join("|", wanted), string.Join("|", actual));
             Equal(1, LocalChat.History.Length);
             Equal(Tuple.Create("Pregunta uno", "Respuesta uno"), LocalChat.History[0]);
@@ -1680,6 +1687,367 @@ internal static class OverlayTests
         });
     }
 
+    private static void MarkdownStreamsAndStops()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "# **Pregunta literal**");
+            Equal(true, VisibleText(w, "# **Pregunta literal**"));
+            LocalChat.Delta("## Enca");
+            Wait(() => VisibleText(w, "## Enca"));
+            LocalChat.Delta("bezado\r");
+            LocalChat.Delta("\n- **desta");
+            Wait(() => VisibleText(w, "Encabezado"));
+            Equal(true, ReplyText(w, "Encabezado").FontSize > 15);
+            Equal(true, Controls(w).OfType<TextBlock>().Any(x => x.IsVisible && RenderedText(x).Contains("**desta")));
+            var heading = ReplyText(w, "Encabezado");
+            LocalChat.Delta("cado**\n7. orden\n1.2 no es lista\ntexto **final**");
+            Wait(() => VisibleText(w, "• destacado"));
+            Equal(FontWeights.Bold, ReplyText(w, "• destacado").Inlines.OfType<Run>().Single(x => x.Text == "destacado").FontWeight);
+            Equal(true, VisibleText(w, "7. orden"));
+            Equal(true, Controls(w).OfType<TextBlock>().Any(x => x.IsVisible && RenderedText(x).Contains("1.2 no es lista")));
+            FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(true, LocalChat.Token.IsCancellationRequested);
+            Equal(true, VisibleText(w, "Respuesta detenida"));
+            Equal(true, Controls(w).OfType<TextBlock>().Where(x => x.IsVisible).SelectMany(x => x.Inlines.OfType<Run>())
+                .Any(x => x.Text == "final" && x.FontWeight == FontWeights.Bold));
+            Equal(heading, ReplyText(w, "Encabezado"));
+            Equal(null, SpeechSynthesizer.Spoken);
+            Submit(w, "siguiente");
+            History();
+            Equal(false, VisibleText(w, "Encabezado"));
+        });
+    }
+
+    private static void MarkdownLayoutAndCode()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "formato");
+            const string wide = "columna ancha que se puede alcanzar";
+            const string literal = "if (true) Log(\"**literal**\"); // comentario";
+            string longCode = "    " + new string('x', 500);
+            LocalChat.Delta("| A | B | C | D | E | F | " + wide + " |\n| --- | --- | --- | ---");
+            Drain();
+            Equal(false, VisibleText(w, wide));
+            LocalChat.Delta(" | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 | 6 | 7 |\n| fila desigual |\n\n``");
+            Wait(() => VisibleText(w, wide));
+            LocalChat.Delta("`csharp\n" + literal + "\n" + longCode + "\n``");
+            Wait(() => Controls(w).OfType<TextBlock>().Any(x => x.IsVisible && x.FontFamily.Source == "Consolas" && RenderedText(x).Contains(literal)));
+            const string fallback = "<Button> **no ejecutar** [link](https://example.invalid)";
+            CompleteTail(w, "`\n```js\nconst value = 'js';\n```\n```python\ndef value(): # py\n```\n```sql\nSELECT 42 -- sql\n```\n" +
+                "```desconocido\n" + fallback + "\n```\nSin cerrar **abierto\n```python\ntexto sin cierre");
+            var code = ReplyText(w, literal + "\n" + longCode);
+            Equal(TextWrapping.Wrap, code.TextWrapping);
+            Equal("Consolas", code.FontFamily.Source);
+            Equal(true, code.ActualHeight > 40);
+            var runs = code.Inlines.OfType<Run>().ToArray();
+            Equal(true, runs.Single(x => x.Text == "if").Foreground != runs.Single(x => x.Text == "\"**literal**\"").Foreground);
+            Equal(true, runs.Single(x => x.Text == "// comentario").Foreground != runs.Single(x => x.Text == "if").Foreground);
+            foreach (var example in new[] { Tuple.Create("const value = 'js';", "const"), Tuple.Create("def value(): # py", "def"), Tuple.Create("SELECT 42 -- sql", "SELECT") })
+            {
+                var block = ReplyText(w, example.Item1);
+                Equal(true, block.Inlines.OfType<Run>().Single(x => x.Text == example.Item2).Foreground != block.Foreground);
+            }
+            var unknown = ReplyText(w, fallback);
+            Equal("Consolas", unknown.FontFamily.Source);
+            Equal(true, unknown.Inlines.OfType<Run>().All(x => x.Foreground == unknown.Foreground));
+            Equal(false, Controls(w).OfType<Hyperlink>().Any());
+            Equal(true, Controls(w).OfType<TextBlock>().Any(x => x.IsVisible && RenderedText(x).Contains("| fila desigual |")));
+            Equal(true, Controls(w).OfType<TextBlock>().Any(x => x.IsVisible && RenderedText(x).Contains("**abierto")));
+            Equal(true, Controls(w).OfType<TextBlock>().Any(x => x.IsVisible && RenderedText(x).Contains("```python\ntexto sin cierre")));
+            var table = Controls(w).OfType<ScrollViewer>().Single(v => v.IsVisible && v.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto);
+            Equal(true, table.ScrollableWidth > 0);
+            table.ScrollToRightEnd();
+            Wait(() => table.HorizontalOffset == table.ScrollableWidth);
+            Equal(true, ScreenBounds(w, ReplyText(w, wide)).Right <= ScreenBounds(w, table).Right + 1);
+            AssertControlsFit(w, "Enviar pregunta");
+        }, workAreas: () => new[] { new Rect(0, 0, 430, 640) });
+    }
+
+    private static void MarkdownBlockSpacing()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "espaciado");
+            Complete(w, "Un **párrafo**.\n\n1. Primer paso\n2. Segundo paso\n\n",
+                "| A | B |\n| --- | --- |\n| C | D |\n\n```text\nprimera línea\n\nsegunda línea\n```\n\n",
+                "- Otro paso\n\n\nTexto final");
+            var paragraph = ReplyText(w, "Un párrafo.");
+            var first = ReplyText(w, "1. Primer paso");
+            var second = ReplyText(w, "2. Segundo paso");
+            var table = Controls(w).OfType<ScrollViewer>().Single(v => v.IsVisible && v.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto);
+            var code = (FrameworkElement)ReplyText(w, "primera línea\n\nsegunda línea").Parent;
+            var bullet = ReplyText(w, "• Otro paso");
+            var final = ReplyText(w, "Texto final");
+            Near(0, first.TranslatePoint(new Point(), second).Y + first.ActualHeight);
+            var blocks = new FrameworkElement[] { paragraph, first, second, table, code, bullet, final };
+            for (int i = 1; i < blocks.Length; i++)
+            {
+                if (i == 2) continue; // Consecutive items were checked above.
+                var previous = blocks[i - 1];
+                double gap = blocks[i].TranslatePoint(new Point(), previous).Y - previous.ActualHeight;
+                if (gap < 12 || gap > 20) throw new Exception("Expected a 12–20 DIP Markdown gap; got " + gap);
+            }
+        });
+    }
+
+    private static void MarkdownFencesDoNotDependOnLanguage()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "bloques literales");
+            const string plain = "**return 1**\n- No es una lista";
+            const string unknown = "# No es un título\n2. **return 2**";
+            Complete(w, "``", "`text/", "plain\n" + plain + "\n``", "` \t\r\n# Título posterior\n",
+                "```custom/lang extra\n" + unknown + "\n```\n- Lista posterior");
+            foreach (string body in new[] { plain, unknown })
+            {
+                var block = ReplyText(w, body);
+                Equal("Consolas", block.FontFamily.Source);
+                Equal(true, block.Inlines.OfType<Run>().All(run => run.Foreground == block.Foreground && run.FontWeight == FontWeights.Normal));
+            }
+            Equal(true, ReplyText(w, "Título posterior").FontSize > 15);
+            Equal(true, VisibleText(w, "• Lista posterior"));
+        });
+    }
+
+    private static void MarkdownBoldKeepsIsolatedAsterisks()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "negritas");
+            Complete(w, "**2 *", " 3 = 6** y **O(n*m)**; ***literal***");
+            var block = ReplyText(w, "2 * 3 = 6 y O(n*m); ***literal***");
+            var bold = block.Inlines.OfType<Run>().Where(run => run.FontWeight == FontWeights.Bold).Select(run => run.Text);
+            Equal("2 * 3 = 6|O(n*m)", string.Join("|", bold));
+        });
+    }
+
+    private static void MarkdownTableKeepsEscapedPipes()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "celdas con barras");
+            const string missingBoundary = @"| incompleta | final \|";
+            Complete(w, "| Izquierda | Derecha |\n| --- | --- |\n| a \\", "| b | termina \\|| \t\n",
+                @"| a\\\|b | C:\temp |" + "\n", @"| barra\\| separada |" + "\n", missingBoundary);
+            var table = Controls(w).OfType<ScrollViewer>().Single(v => v.IsVisible && v.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto);
+            var cells = Controls(table).OfType<TextBlock>().Select(RenderedText);
+            Equal("Izquierda\nDerecha\na | b\ntermina |\na\\|b\nC:\\temp\nbarra\\\nseparada", string.Join("\n", cells));
+            Equal(true, VisibleText(w, missingBoundary));
+        });
+    }
+
+    private const string CopyReplyName = "Copiar respuesta completa";
+    private const string CopyCodeName = "Copiar código";
+    private const string CopyFailure = "No se pudo copiar. Inténtalo de nuevo.";
+
+    private sealed class FakeClipboard
+    {
+        internal readonly List<string> Writes = new List<string>();
+        internal bool Busy;
+        internal int Attempts;
+
+        internal void Write(string text)
+        {
+            Attempts++;
+            if (Busy) throw new COMException("Clipboard busy", unchecked((int)0x800401D0));
+            Writes.Add(text);
+        }
+    }
+
+    private static Button[] CopyButtons(Overlay w, string name)
+    {
+        return Controls(w).OfType<Button>().Where(b => b.IsVisible && AutomationProperties.GetName(b) == name).ToArray();
+    }
+
+    private static void ClickCopy(Button button)
+    {
+        Equal(true, button.IsEnabled && button.IsTabStop && button.Focusable);
+        Equal(true, ToolTipService.GetShowsToolTipOnKeyboardFocus(button));
+        Equal(AutomationProperties.GetName(button), button.ToolTip);
+        button.BringIntoView();
+        Drain();
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    private static void ReplyCopyUsesExactText()
+    {
+        var clipboard = new FakeClipboard();
+        const string firstBody = "\r\n\tif (a) **literal**;  \r\n```\n\n";
+        string first = "# Título\r\n\r\n````csharp\r\n" + firstBody + "```` \t\r\n";
+        const string secondBody = "  dos  \n\t\n";
+        string second = "**Otra** \n```custom/lang extra\n" + secondBody + "```\n```\n```\nfin  ";
+        WithOverlay(w =>
+        {
+            Submit(w, "uno");
+            int split = first.IndexOf(";  ", StringComparison.Ordinal) + 4; // Split a CRLF across deltas.
+            Complete(w, first.Substring(0, split), first.Substring(split));
+            Submit(w, "dos");
+            Complete(w, second);
+            Equal(0, clipboard.Attempts);
+            var replies = CopyButtons(w, CopyReplyName);
+            var blocks = CopyButtons(w, CopyCodeName);
+            Equal(2, replies.Length);
+            Equal(3, blocks.Length);
+            var speakers = Controls(w).OfType<Button>().Where(b => AutomationProperties.GetName(b) == "Reproducir de nuevo").ToArray();
+            for (int i = 0; i < replies.Length; i++) Equal(speakers[i].Parent, replies[i].Parent);
+            foreach (var button in replies.Concat(blocks))
+            {
+                ClickCopy(button);
+                var bounds = button.TransformToAncestor(w).TransformBounds(new Rect(button.RenderSize));
+                Equal(true, bounds.Left >= 0 && bounds.Right <= w.RenderSize.Width);
+            }
+            Equal(5, clipboard.Attempts);
+            Equal(5, clipboard.Writes.Count);
+            var expected = new[] { first, second, firstBody, secondBody, "" };
+            for (int i = 0; i < expected.Length; i++) Equal(expected[i], clipboard.Writes[i]);
+            Equal(second, SpeechSynthesizer.Spoken);
+            History("uno", first);
+        }, workAreas: () => new[] { new Rect(0, 0, 290, 550) }, copyText: clipboard.Write);
+    }
+
+    private static void ReplyCopyFollowsStreamingAndResume()
+    {
+        var clipboard = new FakeClipboard();
+        var store = new HistoryStore(Path.Combine(scratch, "reply-copy-resume", "history.sqlite3"));
+        const string saved = "```sql\r\nSELECT 1\r\n```";
+        const string stopped = "```\nprimero\n```\n```python\r\n\n\tparcial  ";
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "guardar");
+            Complete(w, saved);
+            var id = store.ListThreads().Single().Id;
+            Equal(null, w.ResumeThread(id));
+            w.InvokeFrom(new Point(0, 0));
+            Equal(0, clipboard.Attempts);
+            ClickCopy(CopyButtons(w, CopyReplyName).Single());
+            ClickCopy(CopyButtons(w, CopyCodeName).Single());
+            Equal(saved, clipboard.Writes[0]);
+            Equal("SELECT 1\r\n", clipboard.Writes[1]);
+
+            Submit(w, "detener");
+            Equal(1, CopyButtons(w, CopyReplyName).Length);
+            LocalChat.Delta(stopped);
+            Wait(() => VisibleText(w, "```python\r\n\n\tparcial  "));
+            Equal(1, CopyButtons(w, CopyReplyName).Length);
+            Equal(2, CopyButtons(w, CopyCodeName).Length);
+            ClickCopy(CopyButtons(w, CopyCodeName).Last());
+            Equal("primero\n", clipboard.Writes[2]);
+            FindButton(w, "Detener").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            LocalChat.Delta(" ignora esto");
+            Drain();
+            Equal(3, clipboard.Attempts);
+            Equal(2, CopyButtons(w, CopyReplyName).Length);
+            Equal(3, CopyButtons(w, CopyCodeName).Length);
+            ClickCopy(CopyButtons(w, CopyReplyName).Last());
+            ClickCopy(CopyButtons(w, CopyCodeName).Last());
+            Equal(stopped, clipboard.Writes[3]);
+            Equal("\n\tparcial  ", clipboard.Writes[4]);
+            Equal(Tuple.Create("guardar", saved), store.ReadThread(id).Turns.Single());
+        }, historyStore: store, copyText: clipboard.Write);
+    }
+
+    private static void ReplyCopyFeedbackIsLocalAndTemporary()
+    {
+        var clipboard = new FakeClipboard();
+        WithOverlay(w =>
+        {
+            Submit(w, "copia");
+            Complete(w, "```\nuno\n```\n```\ndos\n```");
+            Equal(0, clipboard.Attempts);
+            var buttons = CopyButtons(w, CopyCodeName);
+            Equal(2, buttons.Length);
+            var reply = CopyButtons(w, CopyReplyName).Single();
+            ClickCopy(buttons[0]);
+            Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(ReplyText(w, "Código copiado")));
+            Equal(false, VisibleText(w, "Respuesta copiada"));
+            clipboard.Busy = true;
+            ClickCopy(buttons[1]);
+            Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(ReplyText(w, CopyFailure)));
+            Equal(true, VisibleText(w, "Código copiado"));
+            Equal(2, clipboard.Attempts);
+            Equal("uno\n", clipboard.Writes.Single());
+            clipboard.Busy = false;
+            ClickCopy(buttons[1]);
+            Equal(false, VisibleText(w, CopyFailure));
+            Equal(2, Controls(w).OfType<TextBlock>().Count(t => t.IsVisible && t.Text == "Código copiado"));
+            ClickCopy(reply);
+            Equal(true, VisibleText(w, "Respuesta copiada"));
+            Wait(() => !VisibleText(w, "Respuesta copiada") && !VisibleText(w, "Código copiado"), 3000);
+            clipboard.Busy = true;
+            ClickCopy(reply);
+            Equal(true, VisibleText(w, CopyFailure));
+            Equal(false, VisibleText(w, "Respuesta copiada"));
+            Equal(5, clipboard.Attempts);
+            Equal(3, clipboard.Writes.Count);
+            Wait(() => !VisibleText(w, CopyFailure), 3000);
+            ClickCopy(buttons[0]);
+            FindButton(w, "Minimizar al orbe").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            OpenPanel(w);
+            Equal(false, VisibleText(w, CopyFailure));
+            Equal(6, clipboard.Attempts);
+        }, copyText: clipboard.Write);
+    }
+
+    private static TextBlock ReplyText(Overlay w, string text)
+    {
+        return Controls(w).OfType<TextBlock>().Single(x => x.IsVisible && RenderedText(x) == text);
+    }
+
+    private static void CompleteTail(Overlay w, string tail)
+    {
+        LocalChat.Delta(tail);
+        LocalChat.Completion.SetResult(true);
+        Wait(() => VisibleText(w, "Reproduciendo respuesta"));
+        SpeechSynthesizer.Last.Complete();
+        Wait(() => VisibleText(w, "Respuesta disponible"));
+    }
+
+    private static void MarkdownKeepsRawAndPrivate()
+    {
+        const string question = "**Pregunta literal**";
+        const string raw = "# Guardado\r\n\r\n**exacto**  \r\n```sql\nselect 1\n```\n";
+        const string quote = "**texto de pantalla**";
+        const string screenReply = "## Solo visible\nCita: " + quote;
+        var store = new HistoryStore(Path.Combine(scratch, "markdown-raw", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            SetSuggestions(w, true);
+            Submit(w, question);
+            Equal(question, LocalChat.Question);
+            Complete(w, raw.Substring(0, 11), raw.Substring(11));
+            Equal(true, VisibleText(w, "Guardado"));
+            var id = store.ListThreads().Single().Id;
+            Equal(Tuple.Create(question, raw), store.ReadThread(id).Turns.Single());
+            Equal(null, w.ResumeThread(id));
+            w.InvokeFrom(new Point(0, 0));
+            Equal(true, VisibleText(w, "Guardado"));
+            Equal(true, VisibleText(w, question));
+            LastReadButton(w).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(raw, SpeechSynthesizer.Spoken);
+            SpeechSynthesizer.Last.Complete();
+            Wait(() => VisibleText(w, "Respuesta disponible"));
+            FindButton(w, "Seleccionar texto").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Wait(() => VisibleText(w, quote));
+            Submit(w, "Prefiero respuestas breves");
+            Equal(quote, LocalChat.ScreenText);
+            History(question, raw);
+            Complete(w, screenReply);
+            Equal(true, VisibleText(w, "Solo visible"));
+            Equal(false, HasMemoryConfirmation(w));
+            Equal(1, store.ListThreads().Length);
+            Equal(Tuple.Create(question, raw), store.ReadThread(id).Turns.Single());
+            Submit(w, "después");
+            History(question, raw);
+            Equal(null, LocalChat.ScreenText);
+            Equal(false, VisibleText(w, "Solo visible"));
+        }, store, pickScreen: (window, mode) => Task.FromResult(quote));
+    }
+
     private static void KeepsOnlySuccessfulTurns()
     {
         WithOverlay(w =>
@@ -2950,7 +3318,7 @@ internal static class OverlayTests
     private static void WithOverlay(Action<Overlay> test, HistoryStore historyStore = null, Func<MemoryStore> memoryStore = null,
         bool expand = true, Func<Window, bool, Task<string>> pickScreen = null,
         Func<Rect[]> workAreas = null, string positionPath = null, Func<Point?> cursorScreenPosition = null,
-        Func<long> idleMilliseconds = null, string panelSizePath = null)
+        Func<long> idleMilliseconds = null, string panelSizePath = null, Action<string> copyText = null)
     {
         LocalChat.Question = null;
         LocalChat.ScreenText = null;
@@ -2964,7 +3332,8 @@ internal static class OverlayTests
         historyStore = historyStore ?? new HistoryStore(Path.Combine(scratch, "unused", "history.sqlite3"));
         var w = new Overlay(historyStore, memoryStore ?? (() => { throw new Exception("Unexpected personal memory store access"); }),
             pickScreen ?? ((window, mode) => { throw new Exception("Unexpected screen selection"); }), workAreas, positionPath,
-            cursorScreenPosition ?? (() => null), idleMilliseconds, panelSizePath);
+            cursorScreenPosition ?? (() => null), idleMilliseconds, panelSizePath,
+            copyText ?? (text => { throw new Exception("Unexpected clipboard write"); }));
         try
         {
             w.InvokeFrom(new Point(0, 0));
@@ -3005,7 +3374,13 @@ internal static class OverlayTests
 
     private static bool VisibleText(Window w, string expected)
     {
-        return Controls(w).OfType<TextBlock>().Any(t => t.IsVisible && t.Text == expected);
+        return Controls(w).OfType<TextBlock>().Any(t => t.IsVisible && RenderedText(t) == expected);
+    }
+
+    // Read rich inlines when Text is unset, without converting ordinary labels to rich text.
+    private static string RenderedText(TextBlock block)
+    {
+        return block.Text.Length != 0 ? block.Text : new TextRange(block.ContentStart, block.ContentEnd).Text;
     }
 
     private static IEnumerable<DependencyObject> Controls(DependencyObject root)
@@ -3019,10 +3394,10 @@ internal static class OverlayTests
         }
     }
 
-    private static void Wait(Func<bool> condition)
+    private static void Wait(Func<bool> condition, int milliseconds = 1000)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        while (!condition() && watch.ElapsedMilliseconds < 1000)
+        while (!condition() && watch.ElapsedMilliseconds < milliseconds)
         {
             Drain();
             Thread.Sleep(1);

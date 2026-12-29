@@ -27,6 +27,22 @@ Start Magnitude or Ollama and download a local chat model. Vega does not install
 - Vega sends your configured assistant identity, recent completed turns, and your new question to the selected local engine. Voice input is not supported.
 - While Vega is generating, press **Esc** to stop and keep the partial answer visible. Release **Esc** and press it again to hide Vega. If no request is active, **Esc** hides Vega immediately. Completed turns are preserved. Right-click the tray icon and choose **Nueva conversación** to clear the conversation and draft, or **Salir de Vega** to exit.
 
+### Markdown in assistant replies
+
+Vega renders Markdown in the native chat only. Your questions stay literal. Vega keeps the original reply, including its Markdown and line breaks, for speech, model context and opt-in history. Screen turns still stay out of context and history after the turn.
+
+Use **Copiar respuesta completa** beside the speaker to copy the original reply, including Markdown. It appears when the reply finishes or is stopped. **Copiar código** copies just that block’s literal contents, including indentation and blank lines, without the fences or language tag. A closed block can be copied while Vega is still replying; an unclosed block can be copied once the reply ends. Vega confirms the copy briefly beside the button. If the clipboard is busy, try the same button again. Nothing is copied automatically.
+
+| Format | Supported syntax |
+| --- | --- |
+| Bold | `**text**` on one line, including isolated asterisks as in `**2 * 3 = 6**` |
+| Headings | One to six `#` characters followed by a space |
+| Lists | Single-level items starting with `-`, `+`, `*`, or a number followed by `.` or `)` |
+| Tables | At least two columns, outer pipes on every row, and a separator row such as `\| --- \| --- \|`. Optional colons align cells. All rows must have the same number of columns. |
+| Code | Fences of three or more backticks. Use `csharp`, `js`, `python`, or `sql` for basic line-by-line syntax colors. Untagged fences, `text/plain`, and unrecognized fence info use plain monospace. |
+
+Headings, list markers, table rows, and fences start at the beginning of a line. While a reply streams, an unfinished line stays literal until it ends or the reply stops. An unclosed fence keeps its opening line visible. Code wraps; wide tables have their own horizontal scrollbar. In a table cell, write `\|` for a literal pipe. HTML, images, and links are never executed, loaded, or made clickable.
+
 ### Ask about a screen region
 
 Choose **Pantalla** (Recortar pantalla) or **Texto** (Seleccionar texto) and mark a region containing text. Drag with the mouse, or use the arrow keys to position the frame, **Shift + arrows** to resize it and **Enter** to review. Windows OCR runs locally using an installed recognition language. Review the recognized text before attaching it; for text selection, highlight just the passage you want. Remove the attachment if the preview includes anything sensitive. **Esc** cancels selection.
@@ -35,7 +51,7 @@ Only the reviewed text accompanies your question, not the image. This is not vis
 
 ### Preview Luz without a model or user profile
 
-Run `tests\overlay.cmd preview` from a Windows command prompt (or `./tests/overlay.cmd preview` from Git Bash). It opens the native chat and orb with a short sample conversation using the overlay test doubles: no inference, screen capture, audio, or user profile. Press **Esc** or click **Cerrar** to exit; the script removes its temporary build. Run `tests\overlay.cmd` without `preview` for the automated overlay suite and isolated production build.
+Run `tests\overlay.cmd preview` from a Windows command prompt (or `./tests/overlay.cmd preview` from Git Bash). It opens the native chat and orb with a sample Markdown reply using the overlay test doubles: no inference, screen capture, audio, user profile, or system clipboard access. Press **Esc** or click **Cerrar** to exit; the script removes its temporary build. Run `tests\overlay.cmd` without `preview` for the automated overlay suite and isolated production build.
 
 ### Personal memories
 
