@@ -2602,13 +2602,18 @@ internal static class OverlayTests
         WithOverlay(w =>
         {
             Submit(w, "configuración externa");
-            LocalChat.Completion.SetException(new InvalidOperationException("fallo"));
-            Wait(() => VisibleText(w, "No se pudo responder"));
+            const string externalDiagnostic = "Ollama rechazó la solicitud (HTTP 503). Revisa la configuración del servidor y el modelo local seleccionado.";
+            const string externalPartial = "parte antes del cambio externo";
+            LocalChat.Delta(externalPartial);
+            LocalChat.Completion.SetException(new InvalidOperationException(externalDiagnostic));
+            Wait(() => VisibleText(w, externalDiagnostic));
             var retry = FindButton(w, "Reintentar");
             SettingsStore.Current = new ChatSettings("Otra", "Breve", ChatProvider.Ollama, "magnitude:small", "local:small");
             Click(w, "Reintentar");
             Equal(false, HasRetry(w));
             Equal(true, VisibleText(w, "La configuración cambió o no se pudo leer. Revísala y envía la pregunta de nuevo."));
+            Equal(true, VisibleText(w, externalDiagnostic));
+            Equal(true, VisibleText(w, externalPartial));
             Equal(1, LocalChat.Calls);
 
             Submit(w, "cambio durante la respuesta");

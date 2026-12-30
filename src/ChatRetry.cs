@@ -47,7 +47,7 @@ namespace Vega
             ForgetRetry();
             if (!sameSettings)
             {
-                ShowIssue(StaleRetrySettings);
+                entry.ShowRetryGuidance(StaleRetrySettings);
                 return;
             }
             Search(entry.QuestionText.Text, settings, retryingFailure: true);

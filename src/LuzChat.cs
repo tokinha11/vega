@@ -512,6 +512,14 @@ namespace Vega
                 ResetReply();
             }
 
+            internal void ShowRetryGuidance(string message)
+            {
+                var guidance = Text(message, 14, Muted);
+                AutomationProperties.SetLiveSetting(guidance, AutomationLiveSetting.Polite);
+                answer.Children.Insert(answer.Children.IndexOf(Notice) + 1, guidance);
+                Announce(guidance);
+            }
+
             private void ResetReply()
             {
                 int index = answer.Children.IndexOf(reply);
