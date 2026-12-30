@@ -374,12 +374,16 @@ namespace Vega
 
         private sealed class LuzEntry
         {
-            internal readonly StackPanel View = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
+            internal readonly StackPanel View = new StackPanel { Margin = new Thickness(0, 0, 0, 20), Focusable = true };
+
             private MarkdownReply reply;
             private readonly StackPanel answer = new StackPanel();
             private readonly Action<string> copyText;
             private readonly ReplyCopy copyReply;
             internal readonly VersionControls VersionActions;
+            internal readonly StackPanel QuestionPanel;
+            internal readonly TextBlock QuestionText;
+            internal readonly Button EditMessage;
             internal ReplyVersions Versions;
             private StringBuilder replyBuffer = new StringBuilder();
             internal string RawReply { get; private set; }
@@ -390,21 +394,33 @@ namespace Vega
             internal bool Retain;
 
             internal LuzEntry(string question, DateTime? time, Action<string> copyText,
-                Action<LuzEntry> again, Action<LuzEntry, int> select)
+                Action<LuzEntry> again, Action<LuzEntry, int> select, Action<LuzEntry> edit)
             {
                 this.copyText = copyText;
                 reply = BuildReply();
                 View.Tag = this;
+                KeyboardNavigation.SetIsTabStop(View, false);
+                AutomationProperties.SetLiveSetting(Notice, AutomationLiveSetting.Polite);
                 Notice.Visibility = ScreenSource.Visibility = Waiting.Visibility = Visibility.Collapsed;
                 if (question.Length != 0)
                 {
-                    var user = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 535,
+                    QuestionPanel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 535,
                         Margin = new Thickness(28, 0, 0, 19) };
-                    user.Children.Add(Meta("Tú", time, HorizontalAlignment.Right));
-                    user.Children.Add(new Border { Child = Text(question, 15, Ink), Padding = new Thickness(13, 9, 13, 9),
+                    QuestionPanel.Children.Add(Meta("Tú", time, HorizontalAlignment.Right));
+                    var bubble = new DockPanel { HorizontalAlignment = HorizontalAlignment.Right };
+                    EditMessage = MakeButton("Editar mensaje", DrawIcon("M 5,15 L 15,5 L 19,9 L 9,19 H 5 Z M 13,7 L 17,11", 17, Ink),
+                        36, 34, 8, Brushes.Transparent, Brushes.Transparent, Hover);
+                    EditMessage.Visibility = Visibility.Collapsed;
+                    ToolTipService.SetShowsToolTipOnKeyboardFocus(EditMessage, true);
+                    EditMessage.Click += delegate { edit(this); };
+                    DockPanel.SetDock(EditMessage, Dock.Right);
+                    bubble.Children.Add(EditMessage);
+                    QuestionText = Text(question, 15, Ink);
+                    bubble.Children.Add(new Border { Child = QuestionText, Padding = new Thickness(13, 9, 13, 9),
                         Background = Gradient("#353C5E", "#303859", "#2C3453"), BorderBrush = BrushOf("#3F9CADF0"),
                         BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(15, 15, 5, 15) });
-                    View.Children.Add(user);
+                    QuestionPanel.Children.Add(bubble);
+                    View.Children.Add(QuestionPanel);
                 }
                 var assistant = new DockPanel { MaxWidth = 660, HorizontalAlignment = HorizontalAlignment.Left };
                 if (question.Length != 0)

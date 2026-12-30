@@ -44,6 +44,8 @@ internal static class OverlayTests
             ReplyVersionsUseCurrentSettingsWithoutRetrieval, ReplyVersionsDoNotRestoreDeletedContext,
             ReplyVersionsCompareAfterContinuing, ReplyVersionsRejectSameAnswerWhenHistoryIsStale, ReplyVersionsRejectBlankRetry,
             ReplyVersionsSelectAfterStaleOptOut, ReplyVersionsRegenerateAfterStaleOptOut,
+            EditLatestPersistsAndRestoresContext, EditValidationAndKeyboardCancel, EditKeepsOriginalOnStopAndFailure,
+            EditRejectsStalePair, EditRespectsScreenAndOptOut, EditRejectsStorageAndSettingsErrors,
             NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears,
             SavesOnlyOptedInCompletions, OptOutInvalidatesPendingSave, NewConversationDetachesSavedThread,
             BrowseAndResumeExplicitly, BrowseUnreadablePreview, DeleteClearsOnlyActiveThread, DeleteAfterOptOutClearsContext,
@@ -89,7 +91,9 @@ internal static class OverlayTests
             Click(w, "Versión anterior");
             var frame = new DispatcherFrame();
             w.IsVisibleChanged += delegate { if (!w.IsVisible) frame.Continue = false; };
-            Dispatcher.PushFrame(frame);
+            LocalChat.Preview = true;
+            try { Dispatcher.PushFrame(frame); }
+            finally { LocalChat.Preview = false; }
         }, pickScreen: (window, mode) => Task.FromResult<string>(null), copyText: new FakeClipboard().Write);
         return 0;
     }
@@ -472,6 +476,223 @@ internal static class OverlayTests
             Submit(w, "continúa");
             History("pregunta", "respuesta original");
         }, store);
+    }
+
+    private static void EditLatestPersistsAndRestoresContext()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "edit-latest", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Equal(0, CopyButtons(w, "Editar mensaje").Length);
+            Submit(w, "primera");
+            Complete(w, "una");
+            Submit(w, "segunda");
+            Equal(0, CopyButtons(w, "Editar mensaje").Length);
+            Complete(w, "dos");
+            Click(w, "Regenerar respuesta");
+            Complete(w, "alternativa elegida");
+            var id = store.ListThreads().Single().Id;
+            var turnId = store.ReadThread(id).LastTurnId;
+            var draft = Controls(w).OfType<TextBox>().Single();
+            draft.Text = "otro borrador";
+            var editor = Edit(w, " segunda corregida ");
+            KeyOn(w, editor, Key.Enter);
+            Equal("segunda corregida", LocalChat.Question);
+            History("primera", "una");
+            Equal("otro borrador", draft.Text);
+            Equal(true, VisibleText(w, "segunda"));
+            Equal(true, VisibleText(w, "alternativa elegida"));
+            Equal("primera=una|segunda=alternativa elegida", SavedTurns(store.ReadThread(id)));
+            Complete(w, "dos corregida");
+            Equal(false, VisibleText(w, "segunda"));
+            Equal(true, VisibleText(w, "segunda corregida"));
+            Equal(0, CopyButtons(w, "Versión anterior").Length);
+            Equal(turnId, store.ReadThread(id).LastTurnId);
+            Equal("primera=una|segunda corregida=dos corregida", SavedTurns(store.ReadThread(id)));
+            Equal("otro borrador", draft.Text);
+            w.Dismiss();
+            w.InvokeFromHotkey(new Point());
+            Equal(true, VisibleText(w, "segunda corregida"));
+            Equal("otro borrador", draft.Text);
+            Equal(null, w.ResumeThread(id));
+            w.InvokeFromHotkey(new Point());
+            Edit(w, "tercera versión");
+            Click(w, "Confirmar edición");
+            History("primera", "una");
+            Complete(w, "tres");
+            Equal("primera=una|tercera versión=tres", SavedTurns(store.ReadThread(id)));
+            Submit(w, "sigue");
+            History("primera", "una", "tercera versión", "tres");
+        }, store);
+    }
+
+    private static void EditValidationAndKeyboardCancel()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "base");
+            Complete(w, "respuesta");
+            var editor = Edit(w, " base ");
+            Equal(false, FindButton(w, "Confirmar edición").IsEnabled);
+            KeyOn(w, editor, Key.Enter);
+            editor.Text = " \t\r\n";
+            Equal(false, FindButton(w, "Confirmar edición").IsEnabled);
+            KeyOn(w, editor, Key.Enter);
+            Equal(1, LocalChat.Calls);
+            editor.Text = "no enviar";
+            KeyOn(w, editor, Key.Escape);
+            Equal(true, w.IsVisible);
+            Equal(false, Controls(w).OfType<TextBox>().Any(t => t.IsVisible && t == editor));
+            Equal(true, VisibleText(w, "respuesta"));
+            editor = Edit(w, "tampoco enviar");
+            Click(w, "Cancelar edición");
+            Equal("base", Edit(w, null).Text);
+            w.Dismiss();
+            w.InvokeFromHotkey(new Point());
+            Equal("base", Edit(w, null).Text);
+            Equal(1, LocalChat.Calls);
+        });
+    }
+
+    private static void EditKeepsOriginalOnStopAndFailure()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "base");
+            Complete(w, "original");
+            Click(w, "Regenerar respuesta");
+            Complete(w, "alternativa");
+            Edit(w, "interrumpida");
+            Click(w, "Confirmar edición");
+            var delta = LocalChat.Delta;
+            var completion = LocalChat.Completion;
+            var token = LocalChat.Token;
+            delta("parcial");
+            KeyOn(w, w, Key.Escape);
+            Equal(true, token.IsCancellationRequested);
+            Edit(w, "fallida");
+            Click(w, "Confirmar edición");
+            delta("atrasada");
+            completion.SetResult(true);
+            LocalChat.Delta("secreto del intento");
+            LocalChat.Completion.SetException(new InvalidOperationException("secreto del intento"));
+            Wait(() => VisibleText(w, "No se pudo generar una respuesta para la edición. Se conservó el intercambio original."));
+            Equal(true, VisibleText(w, "base"));
+            Equal(true, VisibleText(w, "alternativa"));
+            Equal(true, VisibleText(w, "2/2"));
+            foreach (var text in new[] { "parcial", "atrasada", "fallida", "secreto del intento" })
+                Equal(false, VisibleText(w, text));
+            Click(w, "Versión anterior");
+            Submit(w, "sigue");
+            History("base", "original");
+        });
+    }
+
+    private static void EditRejectsStalePair()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "edit-stale", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "base");
+            Complete(w, "original");
+            var id = store.ListThreads().Single().Id;
+            Edit(w, "cambio");
+            Click(w, "Confirmar edición");
+            Equal(true, store.TryReplaceLastTurn(id, store.ReadThread(id).LastTurnId.Value,
+                "base", "original", "otra pregunta", "original"));
+            LocalChat.Delta("no aplicar");
+            LocalChat.Completion.SetResult(true);
+            Wait(() => VisibleText(w, "No se guardó la edición: el historial ya no coincide con este intercambio."));
+            Equal("otra pregunta=original", SavedTurns(store.ReadThread(id)));
+            Equal(true, VisibleText(w, "base"));
+            Equal(true, VisibleText(w, "original"));
+            Equal(false, VisibleText(w, "no aplicar"));
+            Submit(w, "sigue");
+            History("base", "original");
+        }, store);
+    }
+
+    private static void EditRespectsScreenAndOptOut()
+    {
+        const string quote = "texto privado de pantalla";
+        var store = new HistoryStore(Path.Combine(scratch, "edit-private", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Click(w, "Seleccionar texto");
+            Submit(w, "pantalla");
+            Complete(w, quote);
+            Equal(0, CopyButtons(w, "Editar mensaje").Length);
+            Submit(w, "normal");
+            Complete(w, "guardada");
+            var id = store.ListThreads().Single().Id;
+            SettingsStore.Current = new ChatSettings("Otra", "Breve", ChatProvider.Ollama, "magnitude:small", "local:small",
+                saveHistory: true, embeddingModel: "embed", autoSearch: true);
+            Click(w, "Seleccionar texto");
+            Edit(w, "normal editada");
+            Click(w, "Confirmar edición");
+            History();
+            Equal(null, LocalChat.ScreenText);
+            Equal(0, LocalChat.ScoreCalls);
+            SetHistory(w, false);
+            SetHistory(w, true);
+            Complete(w, "solo sesión");
+            Equal(true, VisibleText(w, quote));
+            Equal("normal=guardada", SavedTurns(store.ReadThread(id)));
+            Submit(w, "usar adjunto");
+            Equal(quote, LocalChat.ScreenText);
+            History("normal editada", "solo sesión");
+        }, store, pickScreen: (window, mode) => Task.FromResult(quote));
+    }
+
+    private static void EditRejectsStorageAndSettingsErrors()
+    {
+        var path = Path.Combine(scratch, "edit-errors", "history.sqlite3");
+        var store = new HistoryStore(path);
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "base");
+            Complete(w, "original");
+            var id = store.ListThreads().Single().Id;
+            Edit(w, "sin acceso");
+            Click(w, "Confirmar edición");
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                LocalChat.Delta("no aplicar");
+                LocalChat.Completion.SetResult(true);
+                Wait(() => VisibleText(w, "No se pudo guardar la edición en el historial. Se conservó el intercambio original."));
+            }
+            Edit(w, "otro modelo");
+            Click(w, "Confirmar edición");
+            SettingsStore.Current = new ChatSettings("Otra", "Breve", ChatProvider.Ollama, "magnitude:small", "local:other", true);
+            LocalChat.Delta("del motor anterior");
+            LocalChat.Completion.SetResult(true);
+            Wait(() => VisibleText(w, "No se aplicó la edición: la configuración cambió o no se pudo leer."));
+            Equal("base=original", SavedTurns(store.ReadThread(id)));
+            Equal(true, VisibleText(w, "base"));
+            Equal(true, VisibleText(w, "original"));
+            Equal(false, VisibleText(w, "no aplicar"));
+            Equal(false, VisibleText(w, "del motor anterior"));
+        }, store);
+    }
+
+    private static TextBox Edit(Overlay w, string question)
+    {
+        Click(w, "Editar mensaje");
+        var editor = Controls(w).OfType<TextBox>().Single(t => t.IsVisible && AutomationProperties.GetName(t) == "Editar mensaje enviado");
+        Equal(true, editor.Focusable);
+        if (question != null) editor.Text = question;
+        return editor;
+    }
+
+    private static void KeyOn(Overlay w, UIElement target, Key key)
+    {
+        target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, key)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        Drain();
     }
 
     private static void Click(Overlay w, string name)
@@ -3867,6 +4088,7 @@ namespace Vega
         public static CancellationToken Token;
         public static TaskCompletionSource<bool> Completion;
         public static int Calls, ScoreCalls;
+        public static bool Preview;
         public static Func<string, string, string[], CancellationToken, Task<double[]>> Scorer;
 
         public Task<double[]> ScoreAsync(string model, string query, string[] texts, CancellationToken token)
@@ -3886,6 +4108,11 @@ namespace Vega
             Provider = provider; Model = model; System = systemMessage; Question = question;
             Delta = onDelta; Token = token;
             Completion = new TaskCompletionSource<bool>();
+            if (Preview)
+            {
+                onDelta("Esta es una respuesta de demostración. No se llamó a ningún modelo.");
+                Completion.SetResult(true);
+            }
             return Completion.Task;
         }
     }

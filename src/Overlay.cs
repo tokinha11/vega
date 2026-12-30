@@ -229,7 +229,7 @@ namespace Vega
                 Show();
             }
             Activate();
-            Keyboard.Focus(panel.Visibility == Visibility.Visible ? (IInputElement)prompt : orbButton);
+            Keyboard.Focus(panel.Visibility == Visibility.Visible ? ChatInput : orbButton);
         }
 
         public void InvokeFromHotkey(Point tray)
@@ -241,6 +241,7 @@ namespace Vega
 
         public void Dismiss()
         {
+            EndMessageEdit(false);
             Stop();
             CancelDrag();
             if (IsVisible) Hide();
@@ -355,6 +356,7 @@ namespace Vega
 
         private void ClearConversation()
         {
+            EndMessageEdit(false);
             DetachHistory();
             FreezeLatestReply();
             conversation.Clear();
@@ -400,6 +402,7 @@ namespace Vega
                     Stop();
                     SetState("ready", "Respuesta detenida");
                 }
+                else if (messageEditor != null) EndMessageEdit(true);
                 else Dismiss();
                 return;
             }
@@ -619,7 +622,7 @@ namespace Vega
             AutomationProperties.SetItemStatus(orbButton, open ? "Consulta abierta" : "Consulta plegada");
             if (!IsVisible) return;
             Place();
-            if (focus) Keyboard.Focus(open ? (IInputElement)prompt : orbButton);
+            if (focus) Keyboard.Focus(open ? ChatInput : orbButton);
         }
 
         private Point DockOrigin(Rect[] areas, out Rect work)
@@ -713,7 +716,7 @@ namespace Vega
 
         private async void SelectContext(bool selectText)
         {
-            if (pickingScreen || request != null || speech != null) return;
+            if (messageEditor != null || pickingScreen || request != null || speech != null) return;
             idleOrHoverSince = null;
             pickingScreen = keepScreenSelection = true;
             ClearContextError();
@@ -770,14 +773,15 @@ namespace Vega
 
         private void UpdateContextControls()
         {
-            send.IsEnabled = !pickingScreen && (request != null || speech != null || !string.IsNullOrWhiteSpace(prompt.Text));
+            bool available = messageEditor == null && !pickingScreen;
+            send.IsEnabled = available && (request != null || speech != null || !string.IsNullOrWhiteSpace(prompt.Text));
             dictate.IsEnabled = cropScreen.IsEnabled = selectScreenText.IsEnabled = removeScreenContext.IsEnabled =
-                !pickingScreen && request == null && speech == null;
+                available && request == null && speech == null;
         }
 
         private void Submit()
         {
-            if (pickingScreen) return;
+            if (messageEditor != null || pickingScreen) return;
             string text = prompt.Text;
             if (string.IsNullOrWhiteSpace(text)) { Keyboard.Focus(prompt); return; }
             var settings = ReadSettings();
@@ -885,7 +889,7 @@ namespace Vega
         private void BeginEntry(string text, DateTime? time)
         {
             ClearTransientEntry();
-            activeEntry = new LuzEntry(text, time, copyText, RegenerateReply, SelectReply);
+            activeEntry = new LuzEntry(text, time, copyText, RegenerateReply, SelectReply, BeginMessageEdit);
             activeEntry.Read.Click += delegate(object sender, RoutedEventArgs e)
             {
                 var entry = (LuzEntry)((Button)sender).Tag;
@@ -915,7 +919,7 @@ namespace Vega
             activeEntry = null;
         }
 
-        private async void Search(string text, ChatSettings settings, LuzEntry regeneration = null)
+        private async void Search(string text, ChatSettings settings, LuzEntry regeneration = null, bool editing = false)
         {
             bool retry = regeneration != null;
             string reviewedText = retry ? null : screenContext;
@@ -982,7 +986,7 @@ namespace Vega
                 try
                 {
                     // Retrieval could return this same saved answer, including a truncated excerpt.
-                    // Regeneration uses the conversation before the question instead.
+                    // Regeneration and editing use the conversation before the question instead.
                     if (!retry && settings.AutoSearch && text.Length <= 500)
                     {
                         string model = settings.EmbeddingModel;
@@ -1037,8 +1041,15 @@ namespace Vega
                         string answer = alternative.ToString();
                         if (failure == null && string.IsNullOrWhiteSpace(answer))
                             failure = "El modelo local no devolvió texto. Prueba otra pregunta u otro modelo instalado.";
-                        if (failure != null) { ShowIssue(failure); return; }
-                        if (ApplyReplyVersion(regeneration, ReadSettings(), regeneration.Versions.Count, answer))
+                        if (failure != null)
+                        {
+                            ShowIssue(editing ? "No se pudo generar una respuesta para la edición. Se conservó el intercambio original." : failure);
+                            return;
+                        }
+                        var settingsNow = ReadSettings();
+                        bool applied = editing ? ApplyMessageEdit(regeneration, settingsNow, text, answer)
+                            : ApplyReplyVersion(regeneration, settingsNow, regeneration.Versions.Count, answer);
+                        if (applied)
                             Speak(regeneration);
                         else SetState("ready", "Respuesta disponible");
                         return;
@@ -1168,6 +1179,7 @@ namespace Vega
             entry = entry ?? activeEntry;
             entry.Notice.Text = message;
             entry.Notice.Visibility = Visibility.Visible;
+            Announce(entry.Notice);
             answerBody.ScrollToEnd();
         }
 

@@ -19,6 +19,7 @@ namespace Vega
             internal readonly string Question;
             internal readonly Guid? ThreadId;
             internal long? WritableTurnId;
+            internal string PersistedQuestion;
             internal string PersistedAnswer;
             internal Conversation Before;
             internal bool HistoryStale;
@@ -34,6 +35,7 @@ namespace Vega
                 Before = before;
                 ThreadId = threadId;
                 WritableTurnId = turnId;
+                PersistedQuestion = threadId.HasValue ? question : null;
                 PersistedAnswer = threadId.HasValue ? answer : null;
                 answers.Add(answer);
             }
@@ -53,6 +55,7 @@ namespace Vega
             if (latestReply == null) return;
             latestReply.Versions.Before = null;
             latestReply.VersionActions.Update(latestReply.Versions, false);
+            if (latestReply.EditMessage != null) latestReply.EditMessage.Visibility = Visibility.Collapsed;
             latestReply = null;
         }
 
@@ -62,14 +65,20 @@ namespace Vega
             {
                 var entry = (LuzEntry)row.Tag;
                 entry.Read.IsEnabled = request == null;
-                if (entry.Versions != null)
-                    entry.VersionActions.Update(entry.Versions, !pickingScreen && request == null);
+                if (entry.Versions == null) continue;
+                bool enabled = messageEditor == null && !pickingScreen && request == null;
+                entry.VersionActions.Update(entry.Versions, enabled);
+                if (entry.EditMessage != null)
+                {
+                    entry.EditMessage.Visibility = entry == latestReply ? Visibility.Visible : Visibility.Collapsed;
+                    entry.EditMessage.IsEnabled = enabled;
+                }
             }
         }
 
         private bool CanUseReplyControls(LuzEntry entry)
         {
-            return entry.View.IsVisible && !pickingScreen && request == null;
+            return entry.View.IsVisible && messageEditor == null && !pickingScreen && request == null;
         }
 
         private void RegenerateReply(LuzEntry entry)
@@ -100,17 +109,18 @@ namespace Vega
             if (speech != null) FinishSpeech();
         }
 
-        private bool CheckReplySettings(LuzEntry entry, ChatSettings settings)
+        private bool CheckReplySettings(LuzEntry entry, ChatSettings settings, bool editing = false)
         {
             if (settings == null || EngineChanged(lastChatSettings, settings))
             {
-                ShowNotice("No se cambió la versión: la configuración cambió o no se pudo leer.", entry);
+                ShowNotice(editing ? "No se aplicó la edición: la configuración cambió o no se pudo leer."
+                    : "No se cambió la versión: la configuración cambió o no se pudo leer.", entry);
                 return false;
             }
             if (!settings.SaveHistory && WasSaving(lastChatSettings)) DetachHistory();
             var versions = entry.Versions;
             if (!versions.WritableTurnId.HasValue || !versions.HistoryStale) return true;
-            ShowNotice(StaleReplyHistory, entry);
+            ShowNotice(editing ? StaleEditHistory : StaleReplyHistory, entry);
             return false;
         }
 
@@ -126,7 +136,7 @@ namespace Vega
                     // The write API returns false for equal answers even if the last turn still matches.
                     bool matched = changed
                         ? History.TryReplaceLastAnswer(versions.ThreadId.Value, versions.WritableTurnId.Value,
-                            versions.Question, versions.PersistedAnswer, answer)
+                            versions.PersistedQuestion, versions.PersistedAnswer, answer)
                         : MatchesSavedReply(versions);
                     if (!matched)
                     {
@@ -150,12 +160,17 @@ namespace Vega
 
             if (index == versions.Count) versions.Add(answer);
             versions.Index = index;
-            conversation = versions.Before.Copy();
-            conversation.Add(versions.Question, answer, versions.ThreadId);
+            RebuildReplyContext(versions, answer);
             ShowReplyVersion(entry, answer);
-            if (versions.ThreadId.HasValue && answer != versions.PersistedAnswer)
+            if (versions.ThreadId.HasValue && (versions.Question != versions.PersistedQuestion || answer != versions.PersistedAnswer))
                 ShowNotice("La versión cambió solo en esta sesión. El historial conserva la respuesta guardada.", entry);
             return true;
+        }
+
+        private void RebuildReplyContext(ReplyVersions versions, string answer)
+        {
+            conversation = versions.Before.Copy();
+            conversation.Add(versions.Question, answer, versions.ThreadId);
         }
 
         private bool MatchesSavedReply(ReplyVersions versions)
@@ -163,7 +178,7 @@ namespace Vega
             var thread = History.ReadThread(versions.ThreadId.Value);
             if (thread == null || thread.Turns.Length == 0 || thread.LastTurnId != versions.WritableTurnId) return false;
             var last = thread.Turns[thread.Turns.Length - 1];
-            return last.Item1 == versions.Question && last.Item2 == versions.PersistedAnswer;
+            return last.Item1 == versions.PersistedQuestion && last.Item2 == versions.PersistedAnswer;
         }
 
         private void ShowReplyVersion(LuzEntry entry, string answer)
@@ -171,7 +186,7 @@ namespace Vega
             double offset = answerBody.VerticalOffset;
             entry.ReplaceReply(answer);
             answerBody.ScrollToVerticalOffset(offset);
-            entry.VersionActions.Update(entry.Versions, !pickingScreen && request == null);
+            entry.VersionActions.Update(entry.Versions, messageEditor == null && !pickingScreen && request == null);
         }
 
         private sealed class VersionControls

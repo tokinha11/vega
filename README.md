@@ -51,6 +51,12 @@ Vega regenerates from the conversation before the repeated question. It skips au
 
 Alternatives live only in the open conversation. If the exchange is saved, changing the selection replaces its answer in history, including after **Retomar**. If the update fails, Vega shows a warning and leaves the previous selection in place. If the saved turn no longer matches, resume the thread again before trying to change its answer. Turning off **Guardar historial** leaves stored answers untouched; further selections for that exchange apply only to the session.
 
+### Edit the last sent message
+
+Choose **Editar mensaje** beside the latest completed question. **Confirmar edición** (or **Enter**) asks Vega for a new answer; **Mayús + Enter** adds a line. An empty or unchanged edit cannot be confirmed. **Cancelar edición** or **Esc** returns to the original without sending anything. Your separate composer draft stays intact.
+
+Vega uses the conversation before that question, without automatic semantic search or screen text. Screen exchanges cannot be edited; any pending screen attachment stays in the composer. If the edit succeeds, the new question and answer replace the original pair and its reply alternatives. If you stop generation, the model fails, or the saved turn no longer matches, the original pair and alternatives stay in place. If the saved turn changed, use **Retomar** to reload it. With history off, edits apply only to the current session.
+
 ### Ask about a screen region
 
 Choose **Pantalla** (Recortar pantalla) or **Texto** (Seleccionar texto) and mark a region containing text. Drag with the mouse, or use the arrow keys to position the frame, **Shift + arrows** to resize it and **Enter** to review. Windows OCR runs locally using an installed recognition language. Review the recognized text before attaching it; for text selection, highlight just the passage you want. Remove the attachment if the preview includes anything sensitive. **Esc** cancels selection.
@@ -59,7 +65,7 @@ Only the reviewed text accompanies your question, not the image. This is not vis
 
 ### Preview Luz without a model or user profile
 
-Run `tests\overlay.cmd preview` from a Windows command prompt (or `./tests/overlay.cmd preview` from Git Bash). It opens the native chat and orb with three versions of a sample reply. Use **‹** and **›** to compare them. The preview uses the overlay test doubles: no inference, screen capture, audio, user profile, or system clipboard access. Press **Esc** or click **Cerrar** to exit; the script removes its temporary build. Run `tests\overlay.cmd` without `preview` for the automated overlay suite and isolated production build.
+Run `tests\overlay.cmd preview` from a Windows command prompt (or `./tests/overlay.cmd preview` from Git Bash). It opens the native chat and orb with three versions of a sample reply. Use **‹** and **›** to compare them. Tab to **Editar mensaje** and press **Enter** to open the editor. Try changing the question and pressing **Esc** to keep all three versions; then edit again and confirm to see the sample replacement and the version counter disappear. The preview uses the overlay test doubles: no inference, screen capture, audio, user profile, or system clipboard access. With the editor closed, press **Esc** or click **Cerrar** to exit; the script removes its temporary build. Run `tests\overlay.cmd` without `preview` for the automated overlay suite and isolated production build.
 
 ### Personal memories
 
