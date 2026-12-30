@@ -375,8 +375,12 @@ namespace Vega
         private sealed class LuzEntry
         {
             internal readonly StackPanel View = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
-            private readonly MarkdownReply reply;
+            private MarkdownReply reply;
+            private readonly StackPanel answer = new StackPanel();
+            private readonly Action<string> copyText;
             private readonly ReplyCopy copyReply;
+            internal readonly VersionControls VersionActions;
+            internal ReplyVersions Versions;
             private StringBuilder replyBuffer = new StringBuilder();
             internal string RawReply { get; private set; }
             internal readonly TextBlock Notice = Text("", 14, Muted);
@@ -385,9 +389,11 @@ namespace Vega
             internal readonly Button Read;
             internal bool Retain;
 
-            internal LuzEntry(string question, DateTime? time, Action<string> copyText)
+            internal LuzEntry(string question, DateTime? time, Action<string> copyText,
+                Action<LuzEntry> again, Action<LuzEntry, int> select)
             {
-                reply = new MarkdownReply(Ink, body => ReplyCopy.Code(body, copyText));
+                this.copyText = copyText;
+                reply = BuildReply();
                 View.Tag = this;
                 Notice.Visibility = ScreenSource.Visibility = Waiting.Visibility = Visibility.Collapsed;
                 if (question.Length != 0)
@@ -408,7 +414,6 @@ namespace Vega
                         BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 9, 0) };
                     assistant.Children.Add(avatar);
                 }
-                var answer = new StackPanel();
                 if (question.Length != 0) answer.Children.Add(Meta("Vega", time, HorizontalAlignment.Left));
                 answer.Children.Add(Waiting);
                 answer.Children.Add(reply);
@@ -424,10 +429,28 @@ namespace Vega
                 copyReply = new ReplyCopy("Copiar respuesta completa", "Respuesta copiada", () => RawReply, copyText);
                 copyReply.Button.Visibility = Visibility.Collapsed;
                 tools.Children.Add(copyReply.Button);
+                VersionActions = new VersionControls(tools, () => again(this), step => select(this, step));
                 answer.Children.Add(tools);
                 answer.Children.Add(copyReply.Feedback);
                 assistant.Children.Add(answer);
                 View.Children.Add(assistant);
+            }
+
+            private MarkdownReply BuildReply()
+            {
+                return new MarkdownReply(Ink, body => ReplyCopy.Code(body, copyText));
+            }
+
+            internal void ReplaceReply(string selected)
+            {
+                int index = answer.Children.IndexOf(reply);
+                answer.Children.RemoveAt(index);
+                copyReply.Button.Visibility = Visibility.Collapsed; // Clear feedback for the previous version.
+                reply = BuildReply();
+                answer.Children.Insert(index, reply);
+                replyBuffer = new StringBuilder();
+                AppendReply(selected);
+                FinishReply();
             }
 
             internal void AppendReply(string delta)

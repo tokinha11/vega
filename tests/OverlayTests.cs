@@ -39,6 +39,11 @@ internal static class OverlayTests
             MarkdownStreamsAndStops, MarkdownLayoutAndCode, MarkdownKeepsRawAndPrivate, MarkdownBlockSpacing,
             MarkdownFencesDoNotDependOnLanguage, MarkdownBoldKeepsIsolatedAsterisks, MarkdownTableKeepsEscapedPipes,
             ReplyCopyUsesExactText, ReplyCopyFollowsStreamingAndResume, ReplyCopyFeedbackIsLocalAndTemporary,
+            ReplyVersionsFollowSelection, ReplyVersionsReapplyContextLimits, ReplyVersionsPersistOnlySelection,
+            ReplyVersionsRejectStaleHistory, ReplyVersionsRestoreOnStopAndFailure, ReplyVersionsRespectPrivacy,
+            ReplyVersionsUseCurrentSettingsWithoutRetrieval, ReplyVersionsDoNotRestoreDeletedContext,
+            ReplyVersionsCompareAfterContinuing, ReplyVersionsRejectSameAnswerWhenHistoryIsStale, ReplyVersionsRejectBlankRetry,
+            ReplyVersionsSelectAfterStaleOptOut, ReplyVersionsRegenerateAfterStaleOptOut,
             NewConversationClears, SavedEngineChangeClears, ExternalEngineChangeClears,
             SavesOnlyOptedInCompletions, OptOutInvalidatesPendingSave, NewConversationDetachesSavedThread,
             BrowseAndResumeExplicitly, BrowseUnreadablePreview, DeleteClearsOnlyActiveThread, DeleteAfterOptOutClearsContext,
@@ -76,11 +81,405 @@ internal static class OverlayTests
                 "| Paso | Efecto |\n| --- | --- |\n| Stock | Disponible |\n| Pedido | Cancelado |\n\n" +
                 "```csharp\n// El pago no llegó a completarse.\nif (!paid) await CancelOrder(\"pago fallido\");\n```\n\n" +
                 "- No hay ningún cargo que devolver.");
+            Click(w, "Regenerar respuesta");
+            Complete(w, "**Primero:** libera el stock reservado.\n\n**Después:** cancela el pedido pendiente.");
+            Click(w, "Regenerar respuesta");
+            Complete(w, "- El pedido se cancela.\n- El stock vuelve a estar disponible.\n- No se devuelve dinero: no hubo cargo.");
+            Click(w, "Versión anterior");
+            Click(w, "Versión anterior");
             var frame = new DispatcherFrame();
             w.IsVisibleChanged += delegate { if (!w.IsVisible) frame.Continue = false; };
             Dispatcher.PushFrame(frame);
         }, pickScreen: (window, mode) => Task.FromResult<string>(null), copyText: new FakeClipboard().Write);
         return 0;
+    }
+
+    private static void ReplyVersionsFollowSelection()
+    {
+        var clipboard = new FakeClipboard();
+        WithOverlay(w =>
+        {
+            Submit(w, "antes");
+            Complete(w, "contexto");
+            Submit(w, "repetir");
+            Complete(w, "original **uno**");
+            var draft = Controls(w).OfType<TextBox>().Single();
+            draft.Text = "borrador";
+            var regenerate = FindButton(w, "Regenerar respuesta");
+            Equal(true, regenerate.IsTabStop && regenerate.Focusable);
+            Equal(false, VisibleText(w, "1/1"));
+            regenerate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal("repetir", LocalChat.Question);
+            History("antes", "contexto");
+            Equal("borrador", draft.Text);
+            Complete(w, "## alternativa");
+            Equal(true, VisibleText(w, "alternativa"));
+            Click(w, "Regenerar respuesta");
+            History("antes", "contexto");
+            Complete(w, "tercera");
+            var counter = Controls(w).OfType<TextBlock>().Single(x => x.IsVisible && x.Text == "3/3");
+            Equal("Versión 3 de 3", AutomationProperties.GetName(counter));
+            Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(counter));
+            var previous = FindButton(w, "Versión anterior");
+            var next = FindButton(w, "Versión siguiente");
+            Equal(true, previous.IsTabStop && previous.Focusable);
+            Equal(false, next.IsEnabled);
+            Click(w, "Versión anterior");
+            Equal(true, VisibleText(w, "2/3"));
+            Equal(true, VisibleText(w, "alternativa"));
+            ClickCopy(CopyButtons(w, "Copiar respuesta completa").Last());
+            Equal("## alternativa", clipboard.Writes.Single());
+            LastReadButton(w).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal("## alternativa", SpeechSynthesizer.Spoken);
+            SpeechSynthesizer.Last.Complete();
+            Drain();
+            Click(w, "Versión anterior");
+            Equal(true, VisibleText(w, "1/3"));
+            Equal(false, previous.IsEnabled);
+            Click(w, "Versión siguiente");
+            Submit(w, "seguir");
+            History("antes", "contexto", "repetir", "## alternativa");
+            previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            regenerate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(5, LocalChat.Calls);
+            Complete(w, "sigue");
+            Equal(true, VisibleText(w, "alternativa"));
+            Submit(w, "otra");
+            History("antes", "contexto", "repetir", "## alternativa", "seguir", "sigue");
+        }, copyText: clipboard.Write);
+    }
+
+    private static void ReplyVersionsReapplyContextLimits()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "antecedente");
+            Complete(w, "retener");
+            Submit(w, "última");
+            Complete(w, new string('x', 16000));
+            Click(w, "Regenerar respuesta");
+            History("antecedente", "retener");
+            Complete(w, "ahora cabe");
+            Click(w, "Versión anterior");
+            Click(w, "Versión siguiente");
+            Submit(w, "continuar");
+            History("antecedente", "retener", "última", "ahora cabe");
+        });
+    }
+
+    private static void ReplyVersionsPersistOnlySelection()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "version-history", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "primera");
+            Complete(w, "una");
+            Submit(w, "segunda");
+            Complete(w, "dos");
+            var id = store.ListThreads().Single().Id;
+            long? turnId = store.ReadThread(id).LastTurnId;
+            Click(w, "Regenerar respuesta");
+            Complete(w, "otra dos");
+            Equal("primera=una|segunda=otra dos", SavedTurns(store.ReadThread(id)));
+            Click(w, "Versión anterior");
+            Equal("primera=una|segunda=dos", SavedTurns(store.ReadThread(id)));
+            Equal(null, w.ResumeThread(id));
+            w.InvokeFrom(new Point(0, 0));
+            OpenPanel(w);
+            Equal(false, VisibleText(w, "otra dos"));
+            Click(w, "Regenerar respuesta");
+            History("primera", "una");
+            Complete(w, "desde historial");
+            Equal(turnId, store.ReadThread(id).LastTurnId);
+            Equal("primera=una|segunda=desde historial", SavedTurns(store.ReadThread(id)));
+            Equal(1, store.ListThreads().Length);
+        }, store);
+    }
+
+    private static void ReplyVersionsRejectStaleHistory()
+    {
+        string path = Path.Combine(scratch, "version-stale", "history.sqlite3");
+        var store = new HistoryStore(path);
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "pregunta");
+            Complete(w, "original");
+            var id = store.ListThreads().Single().Id;
+            Click(w, "Regenerar respuesta");
+            Complete(w, "seleccionada");
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Click(w, "Versión anterior");
+                Equal(true, VisibleText(w, "No se pudo guardar la versión en el historial. Se conservó la versión anterior."));
+                Equal(true, VisibleText(w, "2/2"));
+                Equal(true, VisibleText(w, "seleccionada"));
+            }
+            Equal("pregunta=seleccionada", SavedTurns(store.ReadThread(id)));
+            Equal(true, store.AppendTurn(id, "externa", "guardar"));
+            var snapshot = SavedTurns(store.ReadThread(id));
+            Click(w, "Versión anterior");
+            Equal(true, VisibleText(w, "2/2"));
+            Equal(true, VisibleText(w, "seleccionada"));
+            Equal(true, VisibleText(w, "No se cambió la versión: el historial ya no coincide con esta respuesta."));
+            Equal(snapshot, SavedTurns(store.ReadThread(id)));
+            Submit(w, "sigue");
+            History("pregunta", "seleccionada");
+        }, store);
+    }
+
+    private static void ReplyVersionsRestoreOnStopAndFailure()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "base");
+            Complete(w, "respuesta disponible");
+            Click(w, "Regenerar respuesta");
+            var delta = LocalChat.Delta;
+            var completion = LocalChat.Completion;
+            var token = LocalChat.Token;
+            delta("parcial");
+            Click(w, "Detener");
+            Equal(true, token.IsCancellationRequested);
+            Click(w, "Regenerar respuesta");
+            delta("atrasado");
+            completion.SetResult(true);
+            LocalChat.Delta("fallida");
+            LocalChat.Completion.SetException(new InvalidOperationException("Error del motor"));
+            Wait(() => VisibleText(w, "Error del motor"));
+            Equal(true, VisibleText(w, "respuesta disponible"));
+            Equal(false, VisibleText(w, "parcial"));
+            Equal(false, VisibleText(w, "fallida"));
+            Equal(false, VisibleText(w, "atrasado"));
+            Equal(false, VisibleText(w, "2/2"));
+            Submit(w, "sigue");
+            History("base", "respuesta disponible");
+        });
+    }
+
+    private static void ReplyVersionsRespectPrivacy()
+    {
+        const string quote = "texto privado de pantalla";
+        var store = new HistoryStore(Path.Combine(scratch, "version-privacy", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Click(w, "Seleccionar texto");
+            Wait(() => VisibleText(w, quote));
+            Submit(w, "de la pantalla");
+            Complete(w, "incluye " + quote);
+            Equal(0, CopyButtons(w, "Regenerar respuesta").Length);
+            Equal(0, store.ListThreads().Length);
+            Submit(w, "sin la pantalla");
+            Complete(w, "guardada");
+            Click(w, "Seleccionar texto");
+            Wait(() => VisibleText(w, quote));
+            Click(w, "Regenerar respuesta");
+            History();
+            Equal(null, LocalChat.ScreenText);
+            SetHistory(w, false);
+            Complete(w, "solo sesión");
+            Equal(true, VisibleText(w, quote));
+            Equal("sin la pantalla=guardada", SavedTurns(store.ReadThread(store.ListThreads().Single().Id)));
+            Submit(w, "usar adjunto después");
+            Equal(quote, LocalChat.ScreenText);
+            History("sin la pantalla", "solo sesión");
+        }, store, pickScreen: (window, mode) => Task.FromResult(quote));
+    }
+
+    private static void ReplyVersionsUseCurrentSettingsWithoutRetrieval()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "version-search", "history.sqlite3"));
+        var memories = new MemoryStore(Path.Combine(scratch, "version-search", "memories.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "consulta para recuperar");
+            Complete(w, "respuesta guardada");
+            SettingsStore.Current = new ChatSettings("Otra", "Detallada", ChatProvider.Ollama, "magnitude:small", "local:small",
+                saveHistory: true, embeddingModel: "embed", autoSearch: true);
+            LocalChat.Scorer = (model, query, texts, token) => Task.FromResult(texts.Select(_ => 1.0).ToArray());
+            Click(w, "Regenerar respuesta");
+            Equal(2, LocalChat.Calls);
+            Equal(0, LocalChat.ScoreCalls);
+            Equal(null, LocalChat.PersonalMemories);
+            Equal(SettingsStore.Current.SystemPrompt, LocalChat.System);
+            SettingsStore.Current = new ChatSettings("Otra", "Detallada", ChatProvider.Ollama, "magnitude:small", "local:other",
+                saveHistory: true);
+            LocalChat.Delta("respuesta del motor anterior");
+            LocalChat.Completion.SetResult(true);
+            Wait(() => VisibleText(w, "No se cambió la versión: la configuración cambió o no se pudo leer."));
+            Equal(true, VisibleText(w, "respuesta guardada"));
+            Equal(false, VisibleText(w, "respuesta del motor anterior"));
+            Equal("consulta para recuperar=respuesta guardada", SavedTurns(store.ReadThread(store.ListThreads().Single().Id)));
+            Click(w, "Regenerar respuesta");
+            Equal(2, LocalChat.Calls);
+        }, store, () => memories);
+    }
+
+    private static void ReplyVersionsDoNotRestoreDeletedContext()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "version-delete", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "borrar");
+            Complete(w, "contexto guardado");
+            SetHistory(w, false);
+            Submit(w, "local");
+            Complete(w, new string('x', 16000));
+            Equal(true, w.DeleteThread(store.ListThreads().Single().Id));
+            Equal(0, store.ListThreads().Length);
+            Equal(false, w.IsVisible);
+            w.InvokeFrom(new Point(0, 0));
+            OpenPanel(w);
+            Equal(0, CopyButtons(w, "Regenerar respuesta").Length);
+            Submit(w, "sigue sin lo borrado");
+            History();
+        }, store);
+    }
+
+    private static void ReplyVersionsCompareAfterContinuing()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "version-compare", "history.sqlite3"));
+        var clipboard = new FakeClipboard();
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "primera");
+            Complete(w, "## alternativa original");
+            var regenerate = FindButton(w, "Regenerar respuesta");
+            Click(w, "Regenerar respuesta");
+            Complete(w, "respuesta elegida");
+            Submit(w, "segunda");
+            Complete(w, "continúa");
+            Equal(false, regenerate.IsVisible);
+            var compare = FindButton(w, "Comparar versión anterior");
+            Equal(true, compare.IsTabStop && compare.Focusable && compare.IsEnabled);
+            Click(w, "Comparar versión anterior");
+            Equal(true, VisibleText(w, "alternativa original"));
+            Equal(true, VisibleText(w, "Ver 1/2 · elegida 2"));
+            Equal(false, compare.IsEnabled);
+            ClickCopy(CopyButtons(w, "Copiar respuesta completa").First());
+            Equal("## alternativa original", clipboard.Writes.Single());
+            CopyButtons(w, "Reproducir de nuevo").First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal("## alternativa original", SpeechSynthesizer.Spoken);
+            SpeechSynthesizer.Last.Complete();
+            Drain();
+            Click(w, "Comparar versión siguiente");
+            Equal(true, VisibleText(w, "respuesta elegida"));
+            Click(w, "Comparar versión anterior");
+            regenerate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(3, LocalChat.Calls);
+            Equal("primera=respuesta elegida|segunda=continúa", SavedTurns(store.ReadThread(store.ListThreads().Single().Id)));
+            Submit(w, "tercera");
+            History("primera", "respuesta elegida", "segunda", "continúa");
+        }, store, copyText: clipboard.Write);
+    }
+
+    private static void ReplyVersionsRejectSameAnswerWhenHistoryIsStale()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "version-same-stale", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "confirmación");
+            Complete(w, "yes");
+            Click(w, "Regenerar respuesta");
+            Complete(w, "yes");
+            Equal(true, VisibleText(w, "2/2"));
+            var id = store.ListThreads().Single().Id;
+            var turnId = store.ReadThread(id).LastTurnId.Value;
+            Equal(true, store.TryReplaceLastAnswer(id, turnId, "confirmación", "yes", "respuesta externa"));
+            Click(w, "Regenerar respuesta");
+            LocalChat.Delta("yes");
+            LocalChat.Completion.SetResult(true);
+            Wait(() => VisibleText(w, "No se cambió la versión: el historial ya no coincide con esta respuesta."));
+            Equal(true, VisibleText(w, "yes"));
+            Equal(true, VisibleText(w, "2/2"));
+            Equal(false, VisibleText(w, "3/3"));
+            Click(w, "Regenerar respuesta");
+            Click(w, "Versión anterior");
+            Equal(3, LocalChat.Calls);
+            Equal(true, VisibleText(w, "2/2"));
+            Equal(turnId, store.ReadThread(id).LastTurnId.Value);
+            Equal("confirmación=respuesta externa", SavedTurns(store.ReadThread(id)));
+        }, store);
+    }
+
+    private static void ReplyVersionsSelectAfterStaleOptOut() { ReplyVersionsAfterStaleOptOut(false); }
+
+    private static void ReplyVersionsRegenerateAfterStaleOptOut() { ReplyVersionsAfterStaleOptOut(true); }
+
+    private static void ReplyVersionsAfterStaleOptOut(bool regenerate)
+    {
+        string path = Path.Combine(scratch, "version-stale-optout-" + regenerate, "history.sqlite3");
+        var store = new HistoryStore(path);
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "pregunta");
+            Complete(w, "primera");
+            Click(w, "Regenerar respuesta");
+            Complete(w, "segunda");
+            var id = store.ListThreads().Single().Id;
+            Equal(true, store.AppendTurn(id, "externa", "guardar"));
+            var savedBytes = File.ReadAllBytes(path);
+            Click(w, "Versión anterior");
+            Equal(true, VisibleText(w, "No se cambió la versión: el historial ya no coincide con esta respuesta."));
+            Equal(true, VisibleText(w, "segunda"));
+            SetHistory(w, false);
+            if (regenerate)
+            {
+                Click(w, "Regenerar respuesta");
+                Equal(3, LocalChat.Calls);
+                Equal("pregunta", LocalChat.Question);
+                History();
+                Complete(w, "tercera");
+            }
+            else Click(w, "Versión anterior");
+            string chosen = regenerate ? "tercera" : "primera";
+            Equal(true, VisibleText(w, chosen));
+            Submit(w, "continúa");
+            History("pregunta", chosen);
+            Complete(w, "continúa sin guardar");
+            Equal(true, savedBytes.SequenceEqual(File.ReadAllBytes(path)));
+            SetHistory(w, true);
+            Submit(w, "nuevo intercambio guardado");
+            Complete(w, "nuevo hilo");
+            Equal(2, store.ListThreads().Length);
+            Equal("pregunta=segunda|externa=guardar", SavedTurns(store.ReadThread(id)));
+        }, store);
+    }
+
+    private static void ReplyVersionsRejectBlankRetry()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "version-blank", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "pregunta");
+            Complete(w, "respuesta original");
+            var id = store.ListThreads().Single().Id;
+            Click(w, "Regenerar respuesta");
+            LocalChat.Delta(" \t\r\n");
+            LocalChat.Completion.SetResult(true);
+            Wait(() => VisibleText(w, "El modelo local no devolvió texto. Prueba otra pregunta u otro modelo instalado."));
+            Equal(true, VisibleText(w, "respuesta original"));
+            Equal(false, VisibleText(w, "2/2"));
+            Equal("pregunta=respuesta original", SavedTurns(store.ReadThread(id)));
+            Submit(w, "continúa");
+            History("pregunta", "respuesta original");
+        }, store);
+    }
+
+    private static void Click(Overlay w, string name)
+    {
+        var button = FindButton(w, name);
+        Equal(true, button.IsEnabled);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Drain();
     }
 
     private static void LuzDictationOnlyEditsDraft()

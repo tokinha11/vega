@@ -43,6 +43,14 @@ Use **Copiar respuesta completa** beside the speaker to copy the original reply,
 
 Headings, list markers, table rows, and fences start at the beginning of a line. While a reply streams, an unfinished line stays literal until it ends or the reply stops. An unclosed fence keeps its opening line visible. Code wraps; wide tables have their own horizontal scrollbar. In a table cell, write `\|` for a literal pipe. HTML, images, and links are never executed, loaded, or made clickable.
 
+### Compare reply versions
+
+Choose **Regenerar respuesta** beside copy and speech on the latest completed reply to ask the same question again without changing your draft. Use **‹** and **›** (or Tab to **Versión anterior** and **Versión siguiente**) to compare alternatives. The counter shows the selected version, for example **‹ 1/3 ›**. For the latest reply, the displayed version is the one Vega uses in the next question. Once you send that question, the choice is fixed. Use **Comparar versión anterior** and **Comparar versión siguiente** on the earlier reply to browse its alternatives without changing context or history. The counter shows which version is being viewed and which was chosen. Copy and speech always use the version on screen.
+
+Vega regenerates from the conversation before the repeated question. It skips automatic semantic search for that request so the previous answer cannot come back as a search result. Screen replies cannot be regenerated, and a pending screen attachment stays in the composer. If you stop the retry or the engine fails, the previous selection stays visible.
+
+Alternatives live only in the open conversation. If the exchange is saved, changing the selection replaces its answer in history, including after **Retomar**. If the update fails, Vega shows a warning and leaves the previous selection in place. If the saved turn no longer matches, resume the thread again before trying to change its answer. Turning off **Guardar historial** leaves stored answers untouched; further selections for that exchange apply only to the session.
+
 ### Ask about a screen region
 
 Choose **Pantalla** (Recortar pantalla) or **Texto** (Seleccionar texto) and mark a region containing text. Drag with the mouse, or use the arrow keys to position the frame, **Shift + arrows** to resize it and **Enter** to review. Windows OCR runs locally using an installed recognition language. Review the recognized text before attaching it; for text selection, highlight just the passage you want. Remove the attachment if the preview includes anything sensitive. **Esc** cancels selection.
@@ -51,7 +59,7 @@ Only the reviewed text accompanies your question, not the image. This is not vis
 
 ### Preview Luz without a model or user profile
 
-Run `tests\overlay.cmd preview` from a Windows command prompt (or `./tests/overlay.cmd preview` from Git Bash). It opens the native chat and orb with a sample Markdown reply using the overlay test doubles: no inference, screen capture, audio, user profile, or system clipboard access. Press **Esc** or click **Cerrar** to exit; the script removes its temporary build. Run `tests\overlay.cmd` without `preview` for the automated overlay suite and isolated production build.
+Run `tests\overlay.cmd preview` from a Windows command prompt (or `./tests/overlay.cmd preview` from Git Bash). It opens the native chat and orb with three versions of a sample reply. Use **‹** and **›** to compare them. The preview uses the overlay test doubles: no inference, screen capture, audio, user profile, or system clipboard access. Press **Esc** or click **Cerrar** to exit; the script removes its temporary build. Run `tests\overlay.cmd` without `preview` for the automated overlay suite and isolated production build.
 
 ### Personal memories
 

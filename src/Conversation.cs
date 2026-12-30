@@ -12,6 +12,14 @@ namespace Vega
         private readonly List<Tuple<string, string, Guid?>> turns = new List<Tuple<string, string, Guid?>>();
         private int characters;
 
+        public Conversation Copy()
+        {
+            var copy = new Conversation();
+            copy.turns.AddRange(turns);
+            copy.characters = characters;
+            return copy;
+        }
+
         public Tuple<string, string>[] Snapshot()
         {
             var snapshot = new Tuple<string, string>[turns.Count];

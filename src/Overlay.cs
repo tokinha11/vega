@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Cryptography;
 using System.Speech.Synthesis;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -92,7 +93,7 @@ namespace Vega
         private readonly Func<MemoryStore> memoryStore;
         private readonly Action<string> copyText;
         private readonly LocalChat chat = new LocalChat();
-        private readonly Conversation conversation = new Conversation();
+        private Conversation conversation = new Conversation();
         private HistoryStore historyStore;
         private Guid? appendTarget;
         private bool savePendingTurn;
@@ -295,13 +296,16 @@ namespace Vega
                     "» en «Configuración…», guarda los cambios y vuelve a intentarlo.";
 
             NewConversation();
-            foreach (var turn in thread.Turns)
+            for (int i = 0; i < thread.Turns.Length; i++)
             {
-                conversation.Add(turn.Item1, turn.Item2, id);
+                var turn = thread.Turns[i];
                 BeginEntry(turn.Item1, null);
                 activeEntry.AppendReply(turn.Item2);
                 activeEntry.FinishReply();
                 CompleteEntry(retain: true);
+                if (i == thread.Turns.Length - 1)
+                    TrackLatestReply(turn.Item1, conversation.Copy(), id, settings.SaveHistory ? thread.LastTurnId : null);
+                conversation.Add(turn.Item1, turn.Item2, id);
             }
             answerBody.ScrollToEnd();
             lastChatSettings = settings;
@@ -314,7 +318,9 @@ namespace Vega
         {
             bool deleted = History.DeleteThread(id);
             if (deleted) searchRevision++;
-            if (appendTarget == id || conversation.ContainsThread(id)) NewConversation();
+            if (appendTarget == id || conversation.ContainsThread(id) ||
+                (latestReply != null && (latestReply.Versions.ThreadId == id ||
+                    latestReply.Versions.Before.ContainsThread(id)))) NewConversation();
             return deleted;
         }
 
@@ -344,11 +350,13 @@ namespace Vega
         {
             appendTarget = null;
             savePendingTurn = false;
+            if (latestReply != null) latestReply.Versions.WritableTurnId = null;
         }
 
         private void ClearConversation()
         {
             DetachHistory();
+            FreezeLatestReply();
             conversation.Clear();
             lastChatSettings = null;
             ClearScreenContext();
@@ -710,6 +718,7 @@ namespace Vega
             pickingScreen = keepScreenSelection = true;
             ClearContextError();
             UpdateContextControls();
+            UpdateReplyControls();
             try
             {
                 string reviewed = await pickScreen(this, selectText);
@@ -730,6 +739,7 @@ namespace Vega
                 if (!keepScreenSelection && IsVisible) Hide();
                 pickingScreen = keepScreenSelection = false;
                 UpdateContextControls();
+                UpdateReplyControls();
                 if (IsVisible && panel.Visibility == Visibility.Visible)
                 {
                     Place();
@@ -875,7 +885,7 @@ namespace Vega
         private void BeginEntry(string text, DateTime? time)
         {
             ClearTransientEntry();
-            activeEntry = new LuzEntry(text, time, copyText);
+            activeEntry = new LuzEntry(text, time, copyText, RegenerateReply, SelectReply);
             activeEntry.Read.Click += delegate(object sender, RoutedEventArgs e)
             {
                 var entry = (LuzEntry)((Button)sender).Tag;
@@ -905,9 +915,10 @@ namespace Vega
             activeEntry = null;
         }
 
-        private async void Search(string text, ChatSettings settings)
+        private async void Search(string text, ChatSettings settings, LuzEntry regeneration = null)
         {
-            string reviewedText = screenContext;
+            bool retry = regeneration != null;
+            string reviewedText = retry ? null : screenContext;
             Stop();
             if (settings == null)
             {
@@ -918,7 +929,13 @@ namespace Vega
             if (EngineChanged(lastChatSettings, settings)) ClearConversation();
             if (!settings.SaveHistory && WasSaving(lastChatSettings)) DetachHistory();
             lastChatSettings = settings;
-            BeginEntry(text, DateTime.Now);
+            if (retry)
+            {
+                ClearTransientEntry();
+                activeEntry = regeneration;
+                activeEntry.Notice.Visibility = Visibility.Collapsed;
+            }
+            else BeginEntry(text, DateTime.Now);
 
             if (string.IsNullOrWhiteSpace(settings.ModelId))
             {
@@ -946,19 +963,27 @@ namespace Vega
 
             using (var pending = new CancellationTokenSource())
             {
+                var alternative = retry ? new StringBuilder() : null;
                 request = pending;
-                ClearPrompt();
-                Keyboard.Focus(prompt);
-                activeEntry.ScreenSource.Visibility = reviewedText == null ? Visibility.Collapsed : Visibility.Visible;
-                // A reply may quote the capture. Keep both sides of this turn out of memory.
-                if (reviewedText != null) ClearScreenContext();
-                savePendingTurn = reviewedText == null && settings.SaveHistory;
-                suggestPendingTurn = reviewedText == null && settings.SuggestMemories;
+                regeneratingReply = retry;
+                if (!retry)
+                {
+                    FreezeLatestReply();
+                    ClearPrompt();
+                    Keyboard.Focus(prompt);
+                    activeEntry.ScreenSource.Visibility = reviewedText == null ? Visibility.Collapsed : Visibility.Visible;
+                    // A reply may quote the capture. Keep both sides of this turn out of memory.
+                    if (reviewedText != null) ClearScreenContext();
+                    savePendingTurn = reviewedText == null && settings.SaveHistory;
+                    suggestPendingTurn = reviewedText == null && settings.SuggestMemories;
+                }
                 SetState("thinking", "Generando respuesta…");
                 string failure = null;
                 try
                 {
-                    if (settings.AutoSearch && text.Length <= 500)
+                    // Retrieval could return this same saved answer, including a truncated excerpt.
+                    // Regeneration uses the conversation before the question instead.
+                    if (!retry && settings.AutoSearch && text.Length <= 500)
                     {
                         string model = settings.EmbeddingModel;
                         if (string.IsNullOrWhiteSpace(model))
@@ -990,9 +1015,10 @@ namespace Vega
                                 activeEntry.Waiting.Visibility = Visibility.Collapsed;
                                 SetLuzStatus("Respondiendo…", "#EBBDFF");
                             }
-                            activeEntry.AppendReply(delta);
+                            if (retry) alternative.Append(delta);
+                            else activeEntry.AppendReply(delta);
                             if (follow) answerBody.ScrollToEnd();
-                        })), pending.Token, conversation.Snapshot(), personalMemories, reviewedText);
+                        })), pending.Token, (retry ? regeneration.Versions.Before : conversation).Snapshot(), personalMemories, reviewedText);
                 }
                 catch (OperationCanceledException)
                 {
@@ -1005,6 +1031,18 @@ namespace Vega
                 {
                     if (!IsVisible || !ReferenceEquals(request, pending)) return;
                     request = null;
+                    regeneratingReply = false;
+                    if (retry)
+                    {
+                        string answer = alternative.ToString();
+                        if (failure == null && string.IsNullOrWhiteSpace(answer))
+                            failure = "El modelo local no devolvió texto. Prueba otra pregunta u otro modelo instalado.";
+                        if (failure != null) { ShowIssue(failure); return; }
+                        if (ApplyReplyVersion(regeneration, ReadSettings(), regeneration.Versions.Count, answer))
+                            Speak(regeneration);
+                        else SetState("ready", "Respuesta disponible");
+                        return;
+                    }
                     bool shouldSave = savePendingTurn;
                     bool couldSuggest = suggestPendingTurn;
                     savePendingTurn = suggestPendingTurn = false;
@@ -1013,8 +1051,13 @@ namespace Vega
                     string reply = activeEntry.RawReply;
                     bool propose = couldSuggest && MemoryCommand.IsSuggestion(text);
                     var current = shouldSave || propose ? ReadSettings() : null;
-                    Guid? threadId = shouldSave ? SaveTurn(settings, current, text, reply) : null;
-                    if (reviewedText == null) conversation.Add(text, reply, threadId);
+                    long? turnId = null;
+                    Guid? threadId = shouldSave ? SaveTurn(settings, current, text, reply, out turnId) : null;
+                    if (reviewedText == null)
+                    {
+                        TrackLatestReply(text, conversation.Copy(), threadId, turnId);
+                        conversation.Add(text, reply, threadId);
+                    }
                     CompleteEntry(retain: reviewedText == null);
                     if (propose && CanSuggest(settings, current)) ConfirmMemory(text, suggested: true);
                     else Place();
@@ -1075,8 +1118,9 @@ namespace Vega
             return current != null && current.SuggestMemories && !EngineChanged(submitted, current);
         }
 
-        private Guid? SaveTurn(ChatSettings submitted, ChatSettings current, string question, string reply)
+        private Guid? SaveTurn(ChatSettings submitted, ChatSettings current, string question, string reply, out long? turnId)
         {
+            turnId = null;
             if (current == null)
             {
                 ShowNotice("No se guardó este intercambio: no se pudo leer la configuración.");
@@ -1091,8 +1135,12 @@ namespace Vega
             try
             {
                 if (!appendTarget.HasValue)
-                    appendTarget = History.CreateThread(submitted.Provider, submitted.ModelId, question, reply);
-                else if (!History.AppendTurn(appendTarget.Value, question, reply))
+                {
+                    long createdTurnId;
+                    appendTarget = History.CreateThread(submitted.Provider, submitted.ModelId, question, reply, out createdTurnId);
+                    turnId = createdTurnId;
+                }
+                else if (!History.AppendTurn(appendTarget.Value, question, reply, out turnId))
                 {
                     DetachHistory();
                     ShowNotice("No se guardó este intercambio: el hilo ya no está en el historial.");
@@ -1102,6 +1150,7 @@ namespace Vega
             catch (Exception error)
             {
                 if (!IsHistoryError(error)) throw;
+                turnId = null;
                 ShowNotice("No se pudo guardar este intercambio. La respuesta sigue disponible aquí. Revisa el acceso a la carpeta de Vega.");
                 return null;
             }
@@ -1114,10 +1163,11 @@ namespace Vega
             SetState("ready", "No se pudo responder");
         }
 
-        private void ShowNotice(string message)
+        private void ShowNotice(string message, LuzEntry entry = null)
         {
-            activeEntry.Notice.Text = message;
-            activeEntry.Notice.Visibility = Visibility.Visible;
+            entry = entry ?? activeEntry;
+            entry.Notice.Text = message;
+            entry.Notice.Visibility = Visibility.Visible;
             answerBody.ScrollToEnd();
         }
 
@@ -1131,8 +1181,7 @@ namespace Vega
             SetButtonLabel(send, busy ? StopLabel : SendLabel);
             if (activeEntry != null)
                 activeEntry.Waiting.Visibility = name == "thinking" ? Visibility.Visible : Visibility.Collapsed;
-            foreach (FrameworkElement row in threadView.Children)
-                ((LuzEntry)row.Tag).Read.IsEnabled = request == null;
+            UpdateReplyControls();
             UpdateContextControls();
         }
 
@@ -1145,7 +1194,8 @@ namespace Vega
             if (previous != null)
             {
                 previous.Cancel();
-                FinishActiveReply();
+                if (!regeneratingReply) FinishActiveReply();
+                regeneratingReply = false;
             }
             ReleaseVoice();
         }
