@@ -428,11 +428,11 @@ namespace Vega
             internal readonly TextBlock Notice = Text("", 14, Muted);
             internal readonly TextBlock ScreenSource = Text("Texto de pantalla", 12, Muted);
             internal readonly TextBlock Waiting = Text("Pensando…", 14, Muted);
-            internal readonly Button Read;
+            internal readonly Button Read, Retry;
             internal bool Retain;
 
             internal LuzEntry(string question, DateTime? time, Action<string> copyText,
-                Action<LuzEntry> again, Action<LuzEntry, int> select, Action<LuzEntry> edit)
+                Action<LuzEntry> again, Action<LuzEntry, int> select, Action<LuzEntry> edit, Action<LuzEntry> retry)
             {
                 this.copyText = copyText;
                 reply = BuildReply();
@@ -483,6 +483,10 @@ namespace Vega
                 copyReply = new ReplyCopy("Copiar respuesta completa", "Respuesta copiada", () => RawReply, copyText);
                 copyReply.Button.Visibility = Visibility.Collapsed;
                 tools.Children.Add(copyReply.Button);
+                Retry = MakeMemoryButton("Reintentar");
+                Retry.Visibility = Visibility.Collapsed;
+                Retry.Click += delegate { retry(this); };
+                tools.Children.Add(Retry);
                 VersionActions = new VersionControls(tools, () => again(this), step => select(this, step));
                 answer.Children.Add(tools);
                 answer.Children.Add(copyReply.Feedback);
@@ -497,14 +501,26 @@ namespace Vega
 
             internal void ReplaceReply(string selected)
             {
+                ResetReply();
+                AppendReply(selected);
+                FinishReply();
+            }
+
+            internal void RestartReply()
+            {
+                Notice.Visibility = Visibility.Collapsed;
+                ResetReply();
+            }
+
+            private void ResetReply()
+            {
                 int index = answer.Children.IndexOf(reply);
                 answer.Children.RemoveAt(index);
                 copyReply.Button.Visibility = Visibility.Collapsed; // Clear feedback for the previous version.
                 reply = BuildReply();
                 answer.Children.Insert(index, reply);
                 replyBuffer = new StringBuilder();
-                AppendReply(selected);
-                FinishReply();
+                RawReply = null;
             }
 
             internal void AppendReply(string delta)

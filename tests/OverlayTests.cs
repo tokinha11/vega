@@ -35,7 +35,8 @@ internal static class OverlayTests
             KeyboardOpensAndFocusesPrompt, KeyboardLeavesScreenPickerAlone,
             HistoryResumeRevealsPanel, ScreenContextPreview, ReviewedTextIsSingleUse, FoldedChatErrorReopensPanel,
             StreamAndDismiss, StopAndReplace, SpeakAndReplay, BlankModel, SettingsError,
-            ProviderError, StreamingControlsFit, CompletedControlsFit, KeepsOnlySuccessfulTurns, BoundsHistory,
+            ProviderError, RetryReusesOnlyQuestion, RetryAfterProviderInterruption, RetryIsBounded, RetryRejectsStaleSettings, RetryDoesNotOutliveThread,
+            RetryExcludesScreenCancellationAndAlternatives, StreamingControlsFit, CompletedControlsFit, KeepsOnlySuccessfulTurns, BoundsHistory,
             MarkdownStreamsAndStops, MarkdownLayoutAndCode, MarkdownKeepsRawAndPrivate, MarkdownBlockSpacing,
             MarkdownFencesDoNotDependOnLanguage, MarkdownBoldKeepsIsolatedAsterisks, MarkdownTableKeepsEscapedPipes,
             ReplyCopyUsesExactText, ReplyCopyFollowsStreamingAndResume, ReplyCopyFeedbackIsLocalAndTemporary,
@@ -2480,6 +2481,227 @@ internal static class OverlayTests
         });
     }
 
+    private const string RetryFailureNotice = "No se pudo completar la respuesta. Comprueba que el servidor esté activo y que el modelo local esté disponible.";
+    private const string InterruptionNotice = "La respuesta local se interrumpió. Inténtalo de nuevo.";
+    private const string RetryEmptyNotice = "El modelo local no devolvió texto. Prueba otra pregunta u otro modelo instalado.";
+
+    private static bool HasRetry(Overlay w)
+    {
+        return Controls(w).OfType<Button>().Any(b => b.IsVisible && AutomationProperties.GetName(b) == "Reintentar");
+    }
+
+    private static void RetryReusesOnlyQuestion()
+    {
+        const string attachment = "Texto privado pendiente";
+        const string diagnostic = "No se encontró el modelo local en Ollama. Comprueba el identificador y que el modelo esté instalado.";
+        var store = new HistoryStore(Path.Combine(scratch, "retry-success", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "base");
+            Complete(w, "respuesta base");
+            Submit(w, "  recuperar  ");
+            History("base", "respuesta base");
+            var lateDelta = LocalChat.Delta;
+            LocalChat.Delta("parte descartada");
+            LocalChat.Completion.SetException(new InvalidOperationException(diagnostic));
+            Wait(() => VisibleText(w, diagnostic));
+            var retry = FindButton(w, "Reintentar");
+            Equal(true, retry.IsTabStop && retry.Focusable && retry.IsEnabled);
+            Equal(false, VisibleText(w, RetryFailureNotice));
+            Equal(true, VisibleText(w, "parte descartada"));
+            var id = store.ListThreads().Single().Id;
+            Equal("base=respuesta base", SavedTurns(store.ReadThread(id)));
+            var input = Controls(w).OfType<TextBox>().Single();
+            input.Text = "borrador siguiente";
+            Click(w, "Seleccionar texto");
+            Wait(() => VisibleText(w, attachment));
+            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            lateDelta("fragmento tardío");
+            Drain();
+            Equal(3, LocalChat.Calls);
+            Equal("recuperar", LocalChat.Question);
+            Equal(null, LocalChat.ScreenText);
+            History("base", "respuesta base");
+            Equal(false, HasRetry(w));
+            Equal(1, Controls(w).OfType<TextBlock>().Count(t => t.IsVisible && t.Text == "recuperar"));
+            Equal(false, VisibleText(w, "parte descartada"));
+            Equal(false, VisibleText(w, diagnostic));
+            Equal(false, VisibleText(w, "fragmento tardío"));
+            Equal("borrador siguiente", input.Text);
+            Equal(true, VisibleText(w, attachment));
+            Complete(w, "respuesta recuperada");
+            Equal("base=respuesta base|recuperar=respuesta recuperada", SavedTurns(store.ReadThread(id)));
+            Equal(1, store.ListThreads().Length);
+            Equal(false, HasRetry(w));
+            Click(w, "Enviar pregunta");
+            Equal("borrador siguiente", LocalChat.Question);
+            Equal(attachment, LocalChat.ScreenText);
+            History("base", "respuesta base", "recuperar", "respuesta recuperada");
+        }, store, pickScreen: (window, mode) => Task.FromResult(attachment));
+    }
+
+    private static void RetryAfterProviderInterruption()
+    {
+        foreach (bool canceledTask in new[] { false, true })
+        {
+            WithOverlay(w =>
+            {
+                Submit(w, "pregunta interrumpida");
+                var token = LocalChat.Token;
+                LocalChat.Delta("parte interrumpida");
+                if (canceledTask) LocalChat.Completion.SetCanceled();
+                else LocalChat.Completion.SetException(new OperationCanceledException());
+                Wait(() => VisibleText(w, InterruptionNotice));
+                Equal(false, token.IsCancellationRequested);
+                Equal(true, VisibleText(w, "parte interrumpida"));
+                Equal(1, LocalChat.Calls);
+                Click(w, "Reintentar");
+                Equal(2, LocalChat.Calls);
+                Equal("pregunta interrumpida", LocalChat.Question);
+                Equal(false, VisibleText(w, "parte interrumpida"));
+                History();
+                Complete(w, "respuesta tras la interrupción");
+                Equal(false, HasRetry(w));
+            });
+        }
+    }
+
+    private static void RetryIsBounded()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "retry-empty", "history.sqlite3"));
+        WithOverlay(w =>
+        {
+            SetHistory(w, true);
+            Submit(w, "vacía");
+            LocalChat.Delta("  ");
+            LocalChat.Completion.SetResult(true);
+            Wait(() => VisibleText(w, RetryEmptyNotice));
+            Equal(null, SpeechSynthesizer.Spoken);
+            Equal(0, store.ListThreads().Length);
+            Equal(1, LocalChat.Calls);
+            var retry = FindButton(w, "Reintentar");
+            Click(w, "Reintentar");
+            History();
+            const string diagnostic = "No se encontró el modelo local en Ollama. Comprueba el identificador y que el modelo esté instalado.";
+            LocalChat.Completion.SetException(new InvalidOperationException(diagnostic));
+            Wait(() => VisibleText(w, diagnostic));
+            Equal(false, VisibleText(w, RetryFailureNotice));
+            Equal(false, HasRetry(w));
+            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(2, LocalChat.Calls);
+            Equal(0, store.ListThreads().Length);
+            Submit(w, "otra pregunta");
+            History();
+        }, store);
+    }
+
+    private static void RetryRejectsStaleSettings()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "configuración externa");
+            LocalChat.Completion.SetException(new InvalidOperationException("fallo"));
+            Wait(() => VisibleText(w, "No se pudo responder"));
+            var retry = FindButton(w, "Reintentar");
+            SettingsStore.Current = new ChatSettings("Otra", "Breve", ChatProvider.Ollama, "magnitude:small", "local:small");
+            Click(w, "Reintentar");
+            Equal(false, HasRetry(w));
+            Equal(true, VisibleText(w, "La configuración cambió o no se pudo leer. Revísala y envía la pregunta de nuevo."));
+            Equal(1, LocalChat.Calls);
+
+            Submit(w, "cambio durante la respuesta");
+            SetHistory(w, true);
+            SetHistory(w, false);
+            const string diagnostic = "La respuesta local se interrumpió o no tiene formato válido. Revisa el servidor e inténtalo de nuevo.";
+            LocalChat.Delta("parte antes del fallo");
+            LocalChat.Completion.SetException(new InvalidOperationException(diagnostic));
+            Wait(() => VisibleText(w, diagnostic));
+            Equal(true, VisibleText(w, "parte antes del fallo"));
+            Equal(false, VisibleText(w, RetryFailureNotice));
+            Equal(false, HasRetry(w));
+            Equal(2, LocalChat.Calls);
+
+            Submit(w, "cambio después del fallo");
+            const string retryableDiagnostic = "No se pudo conectar con Ollama. Inicia el servidor local y revisa el puerto 11434.";
+            LocalChat.Completion.SetException(new InvalidOperationException(retryableDiagnostic));
+            Wait(() => HasRetry(w));
+            Equal(true, VisibleText(w, retryableDiagnostic));
+            Equal(false, VisibleText(w, RetryFailureNotice));
+            retry = FindButton(w, "Reintentar");
+            SetHistory(w, true);
+            SetHistory(w, false);
+            Equal(false, HasRetry(w));
+            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(3, LocalChat.Calls);
+        });
+    }
+
+    private static void RetryDoesNotOutliveThread()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "retry-stale-thread", "history.sqlite3"));
+        var thread = store.CreateThread(ChatProvider.Ollama, "local:small", "guardada", "respuesta guardada");
+        WithOverlay(w =>
+        {
+            Submit(w, "pasada");
+            LocalChat.Completion.SetException(new InvalidOperationException("fallo"));
+            Wait(() => HasRetry(w));
+            var retry = FindButton(w, "Reintentar");
+            Equal(null, w.ResumeThread(thread));
+            w.InvokeFrom(new Point(0, 0));
+            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Equal(false, HasRetry(w));
+            Equal(1, LocalChat.Calls);
+            Equal("guardada=respuesta guardada", SavedTurns(store.ReadThread(thread)));
+        }, store);
+    }
+
+    private static void RetryExcludesScreenCancellationAndAlternatives()
+    {
+        WithOverlay(w =>
+        {
+            Click(w, "Seleccionar texto");
+            Submit(w, "con pantalla");
+            LocalChat.Completion.SetException(new InvalidOperationException("fallo de pantalla"));
+            Wait(() => VisibleText(w, "No se pudo responder"));
+            Equal(false, HasRetry(w));
+            Equal("texto de pantalla", LocalChat.ScreenText);
+
+            Click(w, "Seleccionar texto");
+            Submit(w, "pantalla interrumpida");
+            Equal("texto de pantalla", LocalChat.ScreenText);
+            LocalChat.Completion.SetCanceled();
+            Wait(() => VisibleText(w, InterruptionNotice));
+            Equal(false, HasRetry(w));
+
+            Submit(w, "cancelada");
+            var canceled = LocalChat.Completion;
+            Click(w, "Detener");
+            Equal(true, LocalChat.Token.IsCancellationRequested);
+            canceled.SetCanceled();
+            Drain();
+            Equal(false, VisibleText(w, InterruptionNotice));
+            Equal(false, HasRetry(w));
+
+            Submit(w, "original");
+            History();
+            Complete(w, "respuesta conservada");
+            Click(w, "Regenerar respuesta");
+            LocalChat.Completion.SetException(new InvalidOperationException("fallo al regenerar"));
+            Wait(() => VisibleText(w, "fallo al regenerar"));
+            Equal(false, HasRetry(w));
+            Click(w, "Editar mensaje");
+            Controls(w).OfType<TextBox>().Single(t => AutomationProperties.GetName(t) == "Editar mensaje enviado").Text = "edición";
+            Click(w, "Confirmar edición");
+            LocalChat.Completion.SetException(new InvalidOperationException("fallo al editar"));
+            Wait(() => VisibleText(w, "No se pudo generar una respuesta para la edición. Se conservó el intercambio original."));
+            Equal(false, HasRetry(w));
+            Equal(true, VisibleText(w, "respuesta conservada"));
+            Equal(6, LocalChat.Calls);
+        }, pickScreen: (window, mode) => Task.FromResult("texto de pantalla"));
+    }
+
     private static void StreamingControlsFit()
     {
         WithOverlay(w =>
@@ -4286,6 +4508,7 @@ namespace Vega
         public static TaskCompletionSource<bool> Completion;
         public static int Calls, ScoreCalls;
         public static bool Preview;
+        private static bool previewFailureShown;
         public static Func<string, string, string[], CancellationToken, Task<double[]>> Scorer;
 
         public Task<double[]> ScoreAsync(string model, string query, string[] texts, CancellationToken token)
@@ -4307,8 +4530,17 @@ namespace Vega
             Completion = new TaskCompletionSource<bool>();
             if (Preview)
             {
-                onDelta("Esta es una respuesta de demostración. No se llamó a ningún modelo.");
-                Completion.SetResult(true);
+                if (question == "probar reintento" && !previewFailureShown)
+                {
+                    previewFailureShown = true;
+                    onDelta("Fragmento de demostración que desaparecerá al reintentar.");
+                    Completion.SetException(new InvalidOperationException("No se encontró el modelo local de demostración. Comprueba el identificador y reintenta."));
+                }
+                else
+                {
+                    onDelta("Esta es una respuesta de demostración. No se llamó a ningún modelo.");
+                    Completion.SetResult(true);
+                }
             }
             return Completion.Task;
         }

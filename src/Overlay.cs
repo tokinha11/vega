@@ -261,6 +261,11 @@ namespace Vega
 
         public void SettingsSaved(ChatSettings previous, ChatSettings saved)
         {
+            if (!SameRetrySettings(previous ?? lastChatSettings, saved))
+            {
+                retrySettingsRevision++;
+                ForgetRetry();
+            }
             if (previous != null && (previous.AutoSearch != saved.AutoSearch ||
                 !string.Equals(previous.EmbeddingModel, saved.EmbeddingModel, StringComparison.Ordinal)))
                 searchRevision++;
@@ -356,6 +361,7 @@ namespace Vega
 
         private void ClearConversation()
         {
+            ForgetRetry();
             EndMessageEdit(false);
             DetachHistory();
             FreezeLatestReply();
@@ -772,6 +778,7 @@ namespace Vega
         private void UpdateContextControls()
         {
             bool available = messageEditor == null && !pickingScreen;
+            if (retryEntry != null) retryEntry.Retry.IsEnabled = available && request == null;
             send.IsEnabled = available && (request != null || speech != null || !string.IsNullOrWhiteSpace(prompt.Text));
             dictate.IsEnabled = cropScreen.IsEnabled = selectScreenText.IsEnabled = removeScreenContext.IsEnabled =
                 available && request == null && speech == null;
@@ -886,7 +893,7 @@ namespace Vega
         private void BeginEntry(string text, DateTime? time)
         {
             ClearTransientEntry();
-            activeEntry = new LuzEntry(text, time, copyText, RegenerateReply, SelectReply, BeginMessageEdit);
+            activeEntry = new LuzEntry(text, time, copyText, RegenerateReply, SelectReply, BeginMessageEdit, RetryFailedTurn);
             activeEntry.Read.Click += delegate(object sender, RoutedEventArgs e)
             {
                 var entry = (LuzEntry)((Button)sender).Tag;
@@ -908,6 +915,7 @@ namespace Vega
 
         private void ClearTransientEntry()
         {
+            ForgetRetry();
             if (activeEntry != null && !activeEntry.Retain)
             {
                 threadView.Children.Remove(activeEntry.View);
@@ -916,10 +924,11 @@ namespace Vega
             activeEntry = null;
         }
 
-        private async void Search(string text, ChatSettings settings, LuzEntry regeneration = null, bool editing = false)
+        private async void Search(string text, ChatSettings settings, LuzEntry regeneration = null,
+            bool editing = false, bool retryingFailure = false)
         {
-            bool retry = regeneration != null;
-            string reviewedText = retry ? null : screenContext;
+            bool replacement = regeneration != null;
+            string reviewedText = replacement || retryingFailure ? null : screenContext;
             Stop();
             if (settings == null)
             {
@@ -930,12 +939,13 @@ namespace Vega
             if (EngineChanged(lastChatSettings, settings)) ClearConversation();
             if (!settings.SaveHistory && WasSaving(lastChatSettings)) DetachHistory();
             lastChatSettings = settings;
-            if (retry)
+            if (replacement)
             {
                 ClearTransientEntry();
                 activeEntry = regeneration;
                 activeEntry.Notice.Visibility = Visibility.Collapsed;
             }
+            else if (retryingFailure) activeEntry.RestartReply();
             else BeginEntry(text, DateTime.Now);
 
             if (string.IsNullOrWhiteSpace(settings.ModelId))
@@ -964,14 +974,17 @@ namespace Vega
 
             using (var pending = new CancellationTokenSource())
             {
-                var alternative = retry ? new StringBuilder() : null;
+                var alternative = replacement ? new StringBuilder() : null;
                 request = pending;
-                regeneratingReply = retry;
-                if (!retry)
+                regeneratingReply = replacement;
+                if (!replacement)
                 {
                     FreezeLatestReply();
-                    ClearPrompt();
-                    Keyboard.Focus(prompt);
+                    if (!retryingFailure)
+                    {
+                        ClearPrompt();
+                        Keyboard.Focus(prompt);
+                    }
                     activeEntry.ScreenSource.Visibility = reviewedText == null ? Visibility.Collapsed : Visibility.Visible;
                     // A reply may quote the capture. Keep both sides of this turn out of memory.
                     if (reviewedText != null) ClearScreenContext();
@@ -980,11 +993,13 @@ namespace Vega
                 }
                 SetState("thinking", "Generando respuesta…");
                 string failure = null;
+                bool providerStarted = false, providerFailed = false;
+                long settingsRevision = retrySettingsRevision;
                 try
                 {
                     // Retrieval could return this same saved answer, including a truncated excerpt.
                     // Regeneration and editing use the conversation before the question instead.
-                    if (!retry && settings.AutoSearch && text.Length <= 500)
+                    if (!replacement && settings.AutoSearch && text.Length <= 500)
                     {
                         string model = settings.EmbeddingModel;
                         if (string.IsNullOrWhiteSpace(model))
@@ -996,6 +1011,8 @@ namespace Vega
                             if (!IsVisible || pending.IsCancellationRequested || !ReferenceEquals(request, pending)) return;
 
                             var current = ReadSettings();
+                            if (retryingFailure && (settingsRevision != retrySettingsRevision || !SameRetrySettings(settings, current)))
+                                throw new InvalidOperationException(StaleRetrySettings);
                             bool hasMatches = matches != null && matches.Length != 0;
                             if (current == null ? hasMatches : EngineChanged(settings, current))
                                 throw new InvalidOperationException("La configuración cambió o no se pudo leer. Revisa el modelo activo e inténtalo de nuevo.");
@@ -1006,6 +1023,7 @@ namespace Vega
                         }
                     }
                     // Search excerpts use the same untrusted user-message transport as personal memories.
+                    providerStarted = true;
                     await chat.StreamAsync(settings.Provider.ToString(), settings.ModelId, settings.SystemPrompt, text,
                         delta => Dispatcher.BeginInvoke(new Action(delegate
                         {
@@ -1015,15 +1033,23 @@ namespace Vega
                                 activeEntry.Waiting.Visibility = Visibility.Collapsed;
                                 SetLuzStatus("Respondiendo…", "#EBBDFF");
                             }
-                            if (retry) alternative.Append(delta);
+                            if (replacement) alternative.Append(delta);
                             else activeEntry.AppendReply(delta);
-                        })), pending.Token, (retry ? regeneration.Versions.Before : conversation).Snapshot(), personalMemories, reviewedText);
+                        })), pending.Token, (replacement ? regeneration.Versions.Before : conversation).Snapshot(), personalMemories, reviewedText);
                 }
                 catch (OperationCanceledException)
                 {
-                    if (!pending.IsCancellationRequested) failure = "La respuesta local se interrumpió. Inténtalo de nuevo.";
+                    if (!pending.IsCancellationRequested)
+                    {
+                        providerFailed = providerStarted;
+                        failure = "La respuesta local se interrumpió. Inténtalo de nuevo.";
+                    }
                 }
-                catch (InvalidOperationException error) { failure = error.Message; }
+                catch (InvalidOperationException error)
+                {
+                    providerFailed = providerStarted;
+                    failure = error.Message;
+                }
 
                 // Queue completion after any deltas already posted, even on a synchronous failure.
                 await Dispatcher.InvokeAsync(delegate
@@ -1031,11 +1057,10 @@ namespace Vega
                     if (!IsVisible || !ReferenceEquals(request, pending)) return;
                     request = null;
                     regeneratingReply = false;
-                    if (retry)
+                    if (replacement)
                     {
                         string answer = alternative.ToString();
-                        if (failure == null && string.IsNullOrWhiteSpace(answer))
-                            failure = "El modelo local no devolvió texto. Prueba otra pregunta u otro modelo instalado.";
+                        if (failure == null && string.IsNullOrWhiteSpace(answer)) failure = EmptyReplyNotice;
                         if (failure != null)
                         {
                             ShowIssue(editing ? "No se pudo generar una respuesta para la edición. Se conservó el intercambio original." : failure);
@@ -1053,8 +1078,16 @@ namespace Vega
                     bool couldSuggest = suggestPendingTurn;
                     savePendingTurn = suggestPendingTurn = false;
                     activeEntry.FinishReply();
-                    if (failure != null) { ShowIssue(failure); return; }
                     string reply = activeEntry.RawReply;
+                    bool empty = failure == null && string.IsNullOrWhiteSpace(reply);
+                    if (failure != null || empty)
+                    {
+                        if (reviewedText == null && (providerFailed || empty) && !retryingFailure &&
+                            settingsRevision == retrySettingsRevision && SameRetrySettings(settings, ReadSettings()))
+                            OfferRetry(settings);
+                        ShowIssue(failure ?? EmptyReplyNotice);
+                        return;
+                    }
                     bool propose = couldSuggest && MemoryCommand.IsSuggestion(text);
                     var current = shouldSave || propose ? ReadSettings() : null;
                     long? turnId = null;
