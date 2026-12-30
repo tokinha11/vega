@@ -662,7 +662,6 @@ namespace Vega
                 placedPanelOrb = origin;
                 placedPanelWork = work;
             }
-            bool follow = answerBody.VerticalOffset >= answerBody.ScrollableHeight - .01;
             var bounds = new Rect(origin, DockSize);
             Rect panelBounds = Rect.Empty;
             if (panel.Visibility == Visibility.Visible)
@@ -681,7 +680,6 @@ namespace Vega
                 if (panelBounds.IsEmpty)
                     panelBounds = PanelResize.Place(new Size(840, 724), work, ball, Edge, OrbPanelGap);
                 SizeLuzPanel(panelBounds.Size);
-                if (follow && panelBounds.Size != panelScreenBounds.Size) answerBody.ScrollToEnd();
                 bounds.Union(panelBounds);
             }
             Width = bounds.Width;
@@ -803,7 +801,6 @@ namespace Vega
                 suggestedMemory.Text = text;
                 suggestionPreview.Visibility = memoryConfirmation.Visibility = Visibility.Visible;
                 suggestionPreview.ScrollToTop();
-                answerBody.ScrollToEnd();
                 SetPanelOpen(true, false);
                 return;
             }
@@ -1013,7 +1010,6 @@ namespace Vega
                         delta => Dispatcher.BeginInvoke(new Action(delegate
                         {
                             if (!IsVisible || !ReferenceEquals(request, pending)) return;
-                            bool follow = answerBody.VerticalOffset >= answerBody.ScrollableHeight - .01;
                             if (activeEntry.Waiting.Visibility == Visibility.Visible)
                             {
                                 activeEntry.Waiting.Visibility = Visibility.Collapsed;
@@ -1021,7 +1017,6 @@ namespace Vega
                             }
                             if (retry) alternative.Append(delta);
                             else activeEntry.AppendReply(delta);
-                            if (follow) answerBody.ScrollToEnd();
                         })), pending.Token, (retry ? regeneration.Versions.Before : conversation).Snapshot(), personalMemories, reviewedText);
                 }
                 catch (OperationCanceledException)
@@ -1057,7 +1052,7 @@ namespace Vega
                     bool shouldSave = savePendingTurn;
                     bool couldSuggest = suggestPendingTurn;
                     savePendingTurn = suggestPendingTurn = false;
-                    FinishActiveReply();
+                    activeEntry.FinishReply();
                     if (failure != null) { ShowIssue(failure); return; }
                     string reply = activeEntry.RawReply;
                     bool propose = couldSuggest && MemoryCommand.IsSuggestion(text);
@@ -1180,7 +1175,6 @@ namespace Vega
             entry.Notice.Text = message;
             entry.Notice.Visibility = Visibility.Visible;
             Announce(entry.Notice);
-            answerBody.ScrollToEnd();
         }
 
         private void SetState(string name, string label)
@@ -1206,17 +1200,10 @@ namespace Vega
             if (previous != null)
             {
                 previous.Cancel();
-                if (!regeneratingReply) FinishActiveReply();
+                if (!regeneratingReply) activeEntry.FinishReply();
                 regeneratingReply = false;
             }
             ReleaseVoice();
-        }
-
-        private void FinishActiveReply()
-        {
-            bool follow = answerBody.VerticalOffset >= answerBody.ScrollableHeight - .01;
-            activeEntry.FinishReply();
-            if (follow) answerBody.ScrollToEnd();
         }
 
         private void ReleaseVoice()

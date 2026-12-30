@@ -61,6 +61,9 @@ internal static class OverlayTests
             PanelResizeReportsLockedPreference, PanelResizePrefersMinimumSlots, PanelResizePrefersMinimumSlotsWithSmallOrb,
             PanelResizeMinimumKeepsControlsReachable, PanelResizeWidthOnlyRestoresRenderedSize,
             PanelKeepsOrbBreathingRoom, PanelKeepsLegacyGapAtMinimumFit,
+            LuzComposerHasNoVisibleShortcutLegend, LuzComposerScrollsLongDrafts, LuzComposerPreservesGrowthAndShortcuts,
+            LuzConversationKeepsReadingPosition, LuzConversationCanJumpAndFollow, LuzConversationKeepsPositionOnSuccess,
+            LuzConversationOpensHistoryAtEnd,
             LuzDictationOnlyEditsDraft, LuzKeepsOrderedTurnsAndReadsSelectedReply, LuzWindowControls, LuzManualMinimizeIgnoresHover };
         int passed = 0;
         foreach (Action test in tests)
@@ -76,6 +79,8 @@ internal static class OverlayTests
     {
         WithOverlay(w =>
         {
+            Submit(w, "¿Cómo se ve una respuesta larga?");
+            Complete(w, TallReply());
             Submit(w, "Si falla el pago, ¿qué pasa con el pedido y el stock?");
             Complete(w, "## Compensar un pago fallido\n\n" +
                 "La saga deshace **solo los pasos completados**, empezando por el más reciente.\n\n" +
@@ -749,6 +754,198 @@ internal static class OverlayTests
             w.InvokeFromHotkey(new Point());
             Equal(false, VisibleText(w, "Respuesta uno"));
             Equal(false, VisibleText(w, "Respuesta dos"));
+        });
+    }
+
+    private const string JumpToEndLabel = "Ir al final de la conversación";
+
+    private static void LuzComposerHasNoVisibleShortcutLegend()
+    {
+        const string shortcuts = "Enter: enviar · Mayús + Enter: salto de línea";
+        string path = Path.Combine(scratch, "narrow-composer-size.txt");
+        File.WriteAllText(path, "240|450");
+        WithOverlay(w =>
+        {
+            Near(240, ChatPanel(w).ActualWidth);
+            Equal(false, VisibleText(w, shortcuts));
+            var draft = Controls(w).OfType<TextBox>().Single();
+            Equal("Enter envía la pregunta. Mayús + Enter añade una línea. Usa «Vega, recuerda que…» para proponer un recuerdo local.",
+                AutomationProperties.GetHelpText(draft));
+        }, workAreas: () => new[] { PrimaryWork }, panelSizePath: path);
+    }
+
+    private static void LuzConversationKeepsReadingPosition()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "Primera pregunta");
+            Complete(w, TallReply());
+            Submit(w, "Segunda pregunta");
+            var viewer = ConversationViewer(w);
+            viewer.ScrollToVerticalOffset(48);
+            Drain();
+            Near(48, viewer.VerticalOffset);
+            LocalChat.Delta(TallReply());
+            Drain();
+            Near(48, viewer.VerticalOffset);
+
+            LocalChat.Completion.SetException(new InvalidOperationException("No se pudo completar esta respuesta."));
+            Wait(() => VisibleText(w, "No se pudo completar esta respuesta."));
+            Drain();
+            Near(48, viewer.VerticalOffset);
+        });
+    }
+
+    private static void LuzConversationCanJumpAndFollow()
+    {
+        WithOverlay(w =>
+        {
+            var viewer = ConversationViewer(w);
+            AssertConversationAtEnd(w, viewer);
+            Submit(w, "Pregunta larga");
+            LocalChat.Delta(TallReply());
+            Drain();
+            Equal(true, viewer.ScrollableHeight > 96);
+            AssertConversationAtEnd(w, viewer);
+            viewer.ScrollToVerticalOffset(48);
+            Drain();
+            Near(48, viewer.VerticalOffset);
+            var jump = FindButton(w, JumpToEndLabel);
+            Equal(true, jump.Focusable && jump.IsTabStop && jump.IsEnabled);
+            // Returning manually also hides the control; leaving the end brings it back.
+            viewer.ScrollToBottom();
+            AssertConversationAtEnd(w, viewer);
+            viewer.ScrollToVerticalOffset(48);
+            Drain();
+            jump = FindButton(w, JumpToEndLabel);
+            Equal(true, jump.Focus());
+            jump.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            AssertConversationAtEnd(w, viewer);
+            Equal(true, viewer.IsKeyboardFocused);
+
+            LocalChat.Delta(TallReply() + "\n- Último punto");
+            Drain();
+            AssertConversationAtEnd(w, viewer);
+            LocalChat.Completion.SetResult(true);
+            Wait(() => VisibleText(w, "Reproduciendo respuesta"));
+            AssertConversationAtEnd(w, viewer);
+            SpeechSynthesizer.Last.Complete();
+            Wait(() => VisibleText(w, "Respuesta disponible"));
+
+            viewer.ScrollToVerticalOffset(48);
+            Drain();
+            Near(48, viewer.VerticalOffset);
+            Submit(w, "Otra pregunta");
+            AssertConversationAtEnd(w, viewer);
+        });
+    }
+
+    private static void LuzConversationKeepsPositionOnSuccess()
+    {
+        WithOverlay(w =>
+        {
+            Submit(w, "Primera pregunta");
+            Complete(w, TallReply());
+            SetSuggestions(w, true);
+            Submit(w, "Prefiero respuestas breves");
+            var viewer = ConversationViewer(w);
+            viewer.ScrollToVerticalOffset(48);
+            Drain();
+            Near(48, viewer.VerticalOffset);
+            Complete(w, TallReply() + "\n- Último punto");
+            Equal(true, HasMemoryConfirmation(w));
+            Near(48, viewer.VerticalOffset);
+        });
+    }
+
+    private static void LuzConversationOpensHistoryAtEnd()
+    {
+        var store = new HistoryStore(Path.Combine(scratch, "luz-scroll-history", "history.sqlite3"));
+        var id = store.CreateThread(ChatProvider.Ollama, "local:small", "Pregunta guardada", TallReply());
+        WithOverlay(w =>
+        {
+            Submit(w, "Pregunta actual");
+            Complete(w, TallReply());
+            var viewer = ConversationViewer(w);
+            viewer.ScrollToTop();
+            Drain();
+            Near(0, viewer.VerticalOffset);
+            Equal(null, w.ResumeThread(id));
+            w.InvokeFrom(new Point(0, 0));
+            AssertConversationAtEnd(w, viewer);
+            Equal(true, VisibleText(w, "Pregunta guardada"));
+            Equal(true, viewer.ScrollableHeight > 96);
+            Equal(1, LocalChat.Calls);
+            Equal(1, store.ReadThread(id).Turns.Length);
+        }, store);
+    }
+
+    private static ScrollViewer ConversationViewer(Window w)
+    {
+        return Controls(w).OfType<ScrollViewer>().Single(v => AutomationProperties.GetName(v) == "Conversación");
+    }
+
+    private static string TallReply()
+    {
+        return string.Concat(Enumerable.Repeat("\n\nUna línea de la respuesta.", 32));
+    }
+
+    private static void AssertConversationAtEnd(Window w, ScrollViewer viewer)
+    {
+        Drain();
+        Near(viewer.ScrollableHeight, viewer.VerticalOffset);
+        Equal(false, Controls(w).OfType<Button>().Any(b => b.IsVisible && AutomationProperties.GetName(b) == JumpToEndLabel));
+    }
+
+    private static void LuzComposerScrollsLongDrafts()
+    {
+        WithOverlay(w =>
+        {
+            var draft = Controls(w).OfType<TextBox>().Single();
+            var host = (ScrollViewer)draft.Template.FindName("PART_ContentHost", draft);
+            Equal(Visibility.Collapsed, host.ComputedVerticalScrollBarVisibility);
+            var text = string.Join("\n", Enumerable.Range(1, 24).Select(line => "Línea " + line));
+            draft.Text = text;
+            Drain();
+            Equal(Visibility.Visible, host.ComputedVerticalScrollBarVisibility);
+            host.ScrollToBottom();
+            Drain();
+            Equal(true, draft.VerticalOffset > 0);
+            host.ScrollToTop();
+            Drain();
+            Equal(0d, draft.VerticalOffset);
+            Equal(text, draft.Text);
+            Equal(0, LocalChat.Calls);
+            draft.Clear();
+            Drain();
+            Equal(Visibility.Collapsed, host.ComputedVerticalScrollBarVisibility);
+        });
+    }
+
+    private static void LuzComposerPreservesGrowthAndShortcuts()
+    {
+        WithOverlay(w =>
+        {
+            var draft = Controls(w).OfType<TextBox>().Single();
+            double emptyHeight = draft.ActualHeight;
+            draft.Text = "Primera\r\nSegunda\r\nTercera";
+            draft.CaretIndex = draft.Text.Length;
+            // Invoke WPF's Shift+Enter editing command without pressing a global modifier.
+            EditingCommands.EnterLineBreak.Execute(null, draft);
+            draft.SelectedText = "Cuarta";
+            Drain();
+            const string question = "Primera\r\nSegunda\r\nTercera\r\nCuarta";
+            Equal(question, draft.Text);
+            Equal(0, LocalChat.Calls);
+            Equal(true, draft.ActualHeight > emptyHeight && draft.ActualHeight < 125);
+            draft.Text = string.Join("\n", Enumerable.Repeat("Línea", 24));
+            Drain();
+            Equal(125d, draft.ActualHeight);
+            PressEnter(w, question);
+            Equal(1, LocalChat.Calls);
+            Equal(question, LocalChat.Question);
+            Equal("", draft.Text);
+            Equal(emptyHeight, draft.ActualHeight);
         });
     }
 

@@ -129,6 +129,40 @@ namespace Vega
             return viewer;
         }
 
+        private Button BuildJumpToEnd()
+        {
+            var jump = MakeButton("Ir al final de la conversación", Text("↓ Ir al final", 12, Ink), 104, 32, 16,
+                BrushOf("#F5213249"), LuzEdge, BrushOf("#EE344D6A"));
+            jump.HorizontalAlignment = HorizontalAlignment.Center;
+            jump.VerticalAlignment = VerticalAlignment.Bottom;
+            jump.Margin = new Thickness(0, 0, 0, 8);
+            jump.Visibility = Visibility.Collapsed;
+            ToolTipService.SetShowsToolTipOnKeyboardFocus(jump, true);
+            jump.Click += delegate { answerBody.ScrollToBottom(); };
+            answerBody.ScrollChanged += delegate(object sender, ScrollChangedEventArgs e)
+            {
+                if (!ReferenceEquals(e.OriginalSource, answerBody)) return; // Ignore nested reply scrollbars.
+
+                const double tolerance = .01;
+                double bottom = Math.Max(0, e.ExtentHeight - e.ViewportHeight);
+                bool atEnd = e.VerticalOffset >= bottom - tolerance;
+                if (!atEnd && e.VerticalChange >= 0 && (e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0))
+                {
+                    double previousBottom = Math.Max(0, e.ExtentHeight - e.ExtentHeightChange -
+                        (e.ViewportHeight - e.ViewportHeightChange));
+                    // A change in the layout should follow only if the previous view was at the end.
+                    if (e.VerticalOffset - e.VerticalChange >= previousBottom - tolerance)
+                    {
+                        answerBody.ScrollToBottom();
+                        return;
+                    }
+                }
+                if (atEnd && jump.IsKeyboardFocused) answerBody.Focus();
+                jump.Visibility = atEnd ? Visibility.Collapsed : Visibility.Visible;
+            };
+            return jump;
+        }
+
         private ScrollViewer BuildLuzMemoryReview(out Button reject)
         {
             var preview = new StackPanel();
@@ -180,7 +214,7 @@ namespace Vega
             prompt.MaxHeight = 125;
             prompt.AcceptsReturn = true;
             prompt.TextWrapping = TextWrapping.Wrap;
-            prompt.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+            prompt.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             prompt.Foreground = prompt.CaretBrush = Ink;
             prompt.FocusVisualStyle = null;
             prompt.SpellCheck.IsEnabled = false;
@@ -302,8 +336,12 @@ namespace Vega
             luzLayout.RowDefinitions.Add(new RowDefinition());
             luzLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             luzLayout.Children.Add(header);
-            Grid.SetRow(answerBody, 1);
-            luzLayout.Children.Add(answerBody);
+            var conversationArea = new Grid();
+            conversationArea.Children.Add(answerBody);
+            var jumpToEnd = BuildJumpToEnd();
+            conversationArea.Children.Add(jumpToEnd);
+            Grid.SetRow(conversationArea, 1);
+            luzLayout.Children.Add(conversationArea);
             Grid.SetRow(composer, 2);
             luzLayout.Children.Add(composer);
             // Only extremely short work areas need a second scroll surface to keep the chrome reachable.
