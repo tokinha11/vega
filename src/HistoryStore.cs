@@ -209,11 +209,26 @@ namespace Vega
 
         public bool TryReplaceLastAnswer(Guid id, long turnId, string expectedQuestion, string expectedAnswer, string answer)
         {
+            return ReplaceLastTurn(id, turnId, expectedQuestion, expectedAnswer, null, answer);
+        }
+
+        // Replace the last persisted exchange only if it still matches the caller's snapshot.
+        public bool TryReplaceLastTurn(Guid id, long turnId, string expectedQuestion, string expectedAnswer,
+            string question, string answer)
+        {
+            if (question == null) throw new ArgumentNullException("question");
+            return ReplaceLastTurn(id, turnId, expectedQuestion, expectedAnswer, question, answer);
+        }
+
+        private bool ReplaceLastTurn(Guid id, long turnId, string expectedQuestion, string expectedAnswer,
+            string question, string answer)
+        {
             if (expectedQuestion == null) throw new ArgumentNullException("expectedQuestion");
             if (expectedAnswer == null) throw new ArgumentNullException("expectedAnswer");
             if (answer == null) throw new ArgumentNullException("answer");
             if (turnId <= 0 || !Exists()) return false;
 
+            bool replaceQuestion = question != null && question != expectedQuestion;
             using (var db = new HistoryDatabase(path, HistoryDatabase.Access.ReadWrite))
             {
                 db.Execute("BEGIN IMMEDIATE");
@@ -224,14 +239,17 @@ namespace Vega
                     current.Bind(1, id.ToByteArray());
                     current.Bind(2, turnId);
                     if (!current.Read() || Unprotect(current.Blob(0)) != expectedQuestion ||
-                        Unprotect(current.Blob(1)) != expectedAnswer || answer == expectedAnswer) return false;
+                        Unprotect(current.Blob(1)) != expectedAnswer || (!replaceQuestion && answer == expectedAnswer)) return false;
                 }
                 // Keep the original turn and activity metadata. The existing vector UPDATE trigger
                 // invalidates any cached vector in the same transaction, before reindexing is queued.
-                using (var update = db.Prepare("UPDATE turns SET answer = ?2 WHERE id = ?1"))
+                using (var update = db.Prepare(replaceQuestion
+                    ? "UPDATE turns SET answer = ?2, question = ?3 WHERE id = ?1"
+                    : "UPDATE turns SET answer = ?2 WHERE id = ?1"))
                 {
                     update.Bind(1, turnId);
                     update.Bind(2, Protect(answer, "answer"));
+                    if (replaceQuestion) update.Bind(3, Protect(question, "question"));
                     update.Execute();
                 }
                 if (!db.Changed) return false;
