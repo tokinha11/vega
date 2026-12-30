@@ -7,7 +7,7 @@ S3 «Recuperar solo la elegida (recomendado)» «Puedes comparar alternativas du
 S4 «Guardar primero Markdown y copia en un commit local» «Crear una rama de trabajo y dejar una base clara antes de implementar las versiones. No publicar nada.»
 ## Tasks
 T1 S3 · Guarded replacement and search consistency for the saved last turn · done · abdaadb
-T2 S1–S4 · Native regeneration, selection and context with history integration · in progress · commit pending
+T2 S1–S4 · Native regeneration, selection and context with history integration · done · f3fec1c
 ## Log
 L1 Vale, continuamos
 L2 Solo la última (recomendado)
@@ -15,3 +15,4 @@ L3 Recuperar solo la elegida (recomendado)
 L4 Guardar primero Markdown y copia en un commit local
 L5 Baseline 1584aeb: Markdown and copy together per user choice, 965 authored changed lines, before reply versions. No publication.
 L6 T1 abdaadb: 325 lines. RED 25 baseline passed, 6 new failures; GREEN history 16, vector 8, semantic 7. Independent rejection and rollback probe passed. Review approved.
+L7 T2 f3fec1c: 791 lines for integrated UI, context and regression coverage. RED 100/102; GREEN 102/102. Independent conflict/opt-out probes 2/2; native review approved. Local bin/Vega.exe rebuilt; no publication.
