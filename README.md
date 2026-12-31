@@ -9,6 +9,14 @@ bin\Vega.exe
 
 Requires 64-bit Windows with .NET Framework 4.8, WPF and System.Speech. No package restore is needed. Exit Vega before rebuilding.
 
+## Set up offline dictation
+
+On x64 Windows, run `setup-dictation.cmd` from the repository root. Setup needs internet access and Windows' `curl.exe`. The Whisper executable needs the Microsoft Visual C++ 2015–2022 x64 Redistributable; setup does not install it or change system settings.
+
+Setup verifies the [whisper.cpp v1.9.2 Windows CPU release](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2) ZIP against its GitHub asset SHA-256 and the [multilingual base model](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin) against its pinned LFS SHA-256. It places only the CLI, its native libraries and the model in `bin\Whisper` (about 150 MB). Setup refuses to overwrite a different file; move a conflicting copy out of `bin\Whisper` before rerunning. Vega never downloads or updates these files at runtime.
+
+The local transcriber detects the spoken language (including Spanish and English) and returns text without translation. It takes up to two minutes of 16 kHz, mono, signed 16-bit PCM, sends WAV to the CLI in memory and does not save audio or transcripts. Transcription itself has a two-minute deadline. Microphone and chat integration are not enabled by setup. Run `tests\whisper.cmd` to test the adapter without an installed model or a microphone.
+
 ## Set up local chat
 
 Start Magnitude or Ollama and download a local chat model. Vega does not install models or switch engines automatically. To find the ID, check `data[].id` at `http://127.0.0.1:10100/inference/v1/models` for Magnitude or run `ollama list` for Ollama. An empty list means no model is available yet.
