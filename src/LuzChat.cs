@@ -21,7 +21,6 @@ namespace Vega
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), IsHitTestVisible = false };
         private readonly StackPanel threadView = new StackPanel();
         private readonly TextBlock emptyConversation = Text("Empieza una conversación con Vega.", 14, Muted);
-        private readonly TextBlock dictationStatus = Text("", 12, Muted);
         private Border statusPill, composerFrame;
         private StackPanel titleControls;
         private Viewbox wordmark;
@@ -190,7 +189,7 @@ namespace Vega
             var preview = new DockPanel();
             remove = MakeButton("Quitar contexto adjunto", DrawIcon("M 6,6 L 18,18 M 18,6 L 6,18", 16, Ink),
                 34, 34, 8, Brushes.Transparent, Brushes.Transparent, Hover);
-            remove.Click += delegate { ClearScreenContext(); Keyboard.Focus(prompt); };
+            remove.Click += delegate { if (removeScreenContext.IsEnabled) { ClearScreenContext(); Keyboard.Focus(prompt); } };
             DockPanel.SetDock(remove, Dock.Right);
             preview.Children.Add(remove);
             var copy = new StackPanel();
@@ -220,12 +219,12 @@ namespace Vega
             prompt.SpellCheck.IsEnabled = false;
             prompt.Template = InputTemplate();
             AutomationProperties.SetName(prompt, "Escribe tu pregunta a Vega");
-            AutomationProperties.SetHelpText(prompt, "Enter envía la pregunta. Mayús + Enter añade una línea. Usa «Vega, recuerda que…» para proponer un recuerdo local.");
+            AutomationProperties.SetHelpText(prompt, "Enter envía la pregunta. Mayús + Enter añade una línea. F8 inicia o detiene el dictado. Usa «Vega, recuerda que…» para proponer un recuerdo local.");
             prompt.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (e.Key != Key.Enter || (Keyboard.Modifiers & ModifierKeys.Shift) != 0) return;
                 e.Handled = true;
-                Submit();
+                if (!e.IsRepeat) Submit();
             };
             field.Children.Add(prompt);
             var watermark = Text(Placeholder, 15, Muted);
@@ -237,7 +236,7 @@ namespace Vega
             prompt.TextChanged += delegate
             {
                 watermark.Visibility = prompt.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-                ClearDictationStatus();
+                if (!DictationActive) ClearDictationStatus();
                 UpdateContextControls();
                 if (panel.IsVisible) Place();
             };
@@ -260,21 +259,19 @@ namespace Vega
             var tools = new WrapPanel();
             crop = ComposerTool("Recortar pantalla", "Pantalla", "M 9,4 H 4 V 9 M 15,4 H 20 V 9 M 4,15 V 20 H 9 M 15,20 H 20 V 15 M 8,8 H 16 V 16 H 8 Z", () => SelectContext(false));
             selectText = ComposerTool("Seleccionar texto", "Texto", "M 5,8 V 5 H 19 V 8 M 12,5 V 19 M 9,19 H 15", () => SelectContext(true));
-            dictateButton = ComposerTool("Dictar (demo sin grabación)", "Dictar · demo", "M 9,6 A 3,3 0 0 1 15,6 V 12 A 3,3 0 0 1 9,12 Z M 5,11 V 12 A 7,7 0 0 0 19,12 V 11 M 12,19 V 22 M 9,22 H 15", DictateDemo);
-            dictateButton.ToolTip = "Añadir texto de ejemplo, sin grabar";
+            dictateButton = BuildDictationButton();
+            DockPanel.SetDock(dictateButton, Dock.Right);
+            actions.Children.Add(dictateButton);
             tools.Children.Add(crop);
             tools.Children.Add(selectText);
-            tools.Children.Add(dictateButton);
             actions.Children.Add(tools);
-            // Docking reserves the send button's space; tab order still follows the tool row.
+            // Reserve both right-side buttons even when the screen tools wrap.
             KeyboardNavigation.SetTabNavigation(actions, KeyboardNavigationMode.Local);
             KeyboardNavigation.SetTabIndex(tools, 0);
-            KeyboardNavigation.SetTabIndex(sendButton, 1);
+            KeyboardNavigation.SetTabIndex(dictateButton, 1);
+            KeyboardNavigation.SetTabIndex(sendButton, 2);
             composer.Children.Add(actions);
-            dictationStatus.Margin = new Thickness(4, 5, 4, 0);
-            dictationStatus.Visibility = Visibility.Collapsed;
-            AutomationProperties.SetLiveSetting(dictationStatus, AutomationLiveSetting.Polite);
-            composer.Children.Add(dictationStatus);
+            composer.Children.Add(BuildDictationStatus());
             composerFrame = new Border { Child = composer, MaxWidth = 774, Background = fieldBackground, BorderBrush = fieldEdge,
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(8, 3, 8, 8) };
             composer.IsKeyboardFocusWithinChanged += delegate
@@ -295,21 +292,6 @@ namespace Vega
             return button;
         }
 
-        private void DictateDemo()
-        {
-            if (!dictate.IsEnabled) return;
-            string previous = prompt.Text;
-            string separator = previous.Length > 0 && !char.IsWhiteSpace(previous[previous.Length - 1]) ? " " : "";
-            prompt.Select(previous.Length, 0);
-            prompt.SelectedText = separator + "¿Puedes explicarme el orden de las compensaciones?";
-            prompt.Select(prompt.Text.Length, 0);
-            dictationStatus.Text = "Dictado simulado: texto de ejemplo añadido. No se grabó ni se envió nada.";
-            dictationStatus.Visibility = Visibility.Visible;
-            Place();
-            Keyboard.Focus(prompt);
-            Announce(dictationStatus);
-        }
-
         private void SetLuzStatus(string label, string color)
         {
             statusLamp.Background = BrushOf(color);
@@ -322,12 +304,6 @@ namespace Vega
         {
             var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(text);
             if (peer != null) peer.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
-        }
-
-        private void ClearDictationStatus()
-        {
-            dictationStatus.Text = "";
-            dictationStatus.Visibility = Visibility.Collapsed;
         }
 
         private Border BuildLuzPanel(Border header, Border composer)

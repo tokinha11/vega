@@ -16,7 +16,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Vega;
 
-internal static class OverlayTests
+internal static partial class OverlayTests
 {
     private static string scratch;
 
@@ -65,7 +65,9 @@ internal static class OverlayTests
             LuzComposerHasNoVisibleShortcutLegend, LuzComposerScrollsLongDrafts, LuzComposerPreservesGrowthAndShortcuts,
             LuzConversationKeepsReadingPosition, LuzConversationCanJumpAndFollow, LuzConversationKeepsPositionOnSuccess,
             LuzConversationOpensHistoryAtEnd,
-            LuzDictationOnlyEditsDraft, LuzKeepsOrderedTurnsAndReadsSelectedReply, LuzWindowControls, LuzManualMinimizeIgnoresHover };
+            DictationLayout, DictationEditsCurrentDraft, DictationErrors, DictationCancellation, DictationLifecycle,
+            DictationRespectsComposerModes,
+            LuzKeepsOrderedTurnsAndReadsSelectedReply, LuzWindowControls, LuzManualMinimizeIgnoresHover };
         int passed = 0;
         foreach (Action test in tests)
         {
@@ -100,7 +102,8 @@ internal static class OverlayTests
             LocalChat.Preview = true;
             try { Dispatcher.PushFrame(frame); }
             finally { LocalChat.Preview = false; }
-        }, pickScreen: (window, mode) => Task.FromResult<string>(null), copyText: new FakeClipboard().Write);
+        }, pickScreen: (window, mode) => Task.FromResult<string>(null), copyText: new FakeClipboard().Write,
+            createDictation: token => new DictationSession(() => new SampleMic(), new PreviewWhisper(), token, null));
         return 0;
     }
 
@@ -709,28 +712,6 @@ internal static class OverlayTests
         Drain();
     }
 
-    private static void LuzDictationOnlyEditsDraft()
-    {
-        var history = new HistoryStore(Path.Combine(scratch, "luz-dictation", "history.sqlite3"));
-        WithOverlay(w =>
-        {
-            SetHistory(w, true);
-            var draft = Controls(w).OfType<TextBox>().Single();
-            Equal(false, FindButton(w, "Enviar pregunta").IsEnabled);
-            Equal(false, Controls(w).OfType<TextBlock>().Any(x => x.IsVisible && (x.Text == "Tú" || x.Text == "Vega")));
-            draft.Text = "Borrador";
-            FindButton(w, "Dictar (demo sin grabación)").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Equal("Borrador ¿Puedes explicarme el orden de las compensaciones?", draft.Text);
-            Equal(draft.Text.Length, draft.CaretIndex);
-            Equal(true, draft.IsKeyboardFocused);
-            Equal(true, FindButton(w, "Enviar pregunta").IsEnabled);
-            Equal(true, VisibleText(w, "Dictado simulado: texto de ejemplo añadido. No se grabó ni se envió nada."));
-            Equal(0, LocalChat.Calls);
-            Equal(null, SpeechSynthesizer.Spoken);
-            Equal(0, history.ListThreads().Length);
-        }, history);
-    }
-
     private static void LuzKeepsOrderedTurnsAndReadsSelectedReply()
     {
         WithOverlay(w =>
@@ -770,7 +751,7 @@ internal static class OverlayTests
             Near(240, ChatPanel(w).ActualWidth);
             Equal(false, VisibleText(w, shortcuts));
             var draft = Controls(w).OfType<TextBox>().Single();
-            Equal("Enter envía la pregunta. Mayús + Enter añade una línea. Usa «Vega, recuerda que…» para proponer un recuerdo local.",
+            Equal("Enter envía la pregunta. Mayús + Enter añade una línea. F8 inicia o detiene el dictado. Usa «Vega, recuerda que…» para proponer un recuerdo local.",
                 AutomationProperties.GetHelpText(draft));
         }, workAreas: () => new[] { PrimaryWork }, panelSizePath: path);
     }
@@ -1405,7 +1386,7 @@ internal static class OverlayTests
                 if (!ScreenBounds(w, panel).Contains(ScreenBounds(w, warning)))
                     throw new Exception("Warning is outside the minimum panel: " + ScreenBounds(w, warning));
                 foreach (string name in new[] { "Escribe tu pregunta a Vega", "Enviar pregunta", "Recortar pantalla",
-                    "Seleccionar texto", "Dictar (demo sin grabación)", "Fijar consulta", "Minimizar al orbe",
+                    "Seleccionar texto", "Dictar (F8)", "Fijar consulta", "Minimizar al orbe",
                     "Maximizar", "Cerrar (Esc)", "Reproducir de nuevo" })
                 {
                     var control = Controls(w).OfType<Control>().Single(c => c.IsVisible && AutomationProperties.GetName(c) == name);
@@ -1949,7 +1930,8 @@ internal static class OverlayTests
         return orb.PointToScreen(new Point(orb.Width / 2, orb.Height / 2));
     }
 
-    private static void WithIdleOverlay(Action<Overlay, Action<long, Point?>> test, bool expand = true)
+    private static void WithIdleOverlay(Action<Overlay, Action<long, Point?>> test, bool expand = true,
+        Func<CancellationToken, DictationSession> createDictation = null)
     {
         Point? cursor = expand ? (Point?)null : OutsideVega;
         long now = 0;
@@ -1969,7 +1951,7 @@ internal static class OverlayTests
                 finally { barrier.Stop(); }
                 Drain();
             });
-        }, expand: expand, cursorScreenPosition: () => cursor, idleMilliseconds: () => now);
+        }, expand: expand, cursorScreenPosition: () => cursor, idleMilliseconds: () => now, createDictation: createDictation);
     }
 
     private static readonly Rect PrimaryWork = new Rect(0, 0, 1000, 700);
@@ -4362,7 +4344,8 @@ internal static class OverlayTests
     private static void WithOverlay(Action<Overlay> test, HistoryStore historyStore = null, Func<MemoryStore> memoryStore = null,
         bool expand = true, Func<Window, bool, Task<string>> pickScreen = null,
         Func<Rect[]> workAreas = null, string positionPath = null, Func<Point?> cursorScreenPosition = null,
-        Func<long> idleMilliseconds = null, string panelSizePath = null, Action<string> copyText = null)
+        Func<long> idleMilliseconds = null, string panelSizePath = null, Action<string> copyText = null,
+        Func<CancellationToken, DictationSession> createDictation = null)
     {
         LocalChat.Question = null;
         LocalChat.ScreenText = null;
@@ -4377,7 +4360,8 @@ internal static class OverlayTests
         var w = new Overlay(historyStore, memoryStore ?? (() => { throw new Exception("Unexpected personal memory store access"); }),
             pickScreen ?? ((window, mode) => { throw new Exception("Unexpected screen selection"); }), workAreas, positionPath,
             cursorScreenPosition ?? (() => null), idleMilliseconds, panelSizePath,
-            copyText ?? (text => { throw new Exception("Unexpected clipboard write"); }));
+            copyText ?? (text => { throw new Exception("Unexpected clipboard write"); }),
+            createDictation ?? (token => { throw new Exception("Unexpected microphone access"); }));
         try
         {
             w.InvokeFrom(new Point(0, 0));

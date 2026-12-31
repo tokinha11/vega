@@ -59,26 +59,30 @@ namespace Vega
             latestReply = null;
         }
 
+        private bool ReplyActionsAvailable
+        {
+            get { return messageEditor == null && !pickingScreen && request == null && !DictationActive; }
+        }
+
         private void UpdateReplyControls()
         {
             foreach (FrameworkElement row in threadView.Children)
             {
                 var entry = (LuzEntry)row.Tag;
-                entry.Read.IsEnabled = request == null;
+                entry.Read.IsEnabled = request == null && !DictationActive;
                 if (entry.Versions == null) continue;
-                bool enabled = messageEditor == null && !pickingScreen && request == null;
-                entry.VersionActions.Update(entry.Versions, enabled);
+                entry.VersionActions.Update(entry.Versions, ReplyActionsAvailable);
                 if (entry.EditMessage != null)
                 {
                     entry.EditMessage.Visibility = entry == latestReply ? Visibility.Visible : Visibility.Collapsed;
-                    entry.EditMessage.IsEnabled = enabled;
+                    entry.EditMessage.IsEnabled = ReplyActionsAvailable;
                 }
             }
         }
 
         private bool CanUseReplyControls(LuzEntry entry)
         {
-            return entry.View.IsVisible && messageEditor == null && !pickingScreen && request == null;
+            return entry.View.IsVisible && ReplyActionsAvailable;
         }
 
         private void RegenerateReply(LuzEntry entry)
@@ -186,7 +190,7 @@ namespace Vega
             double offset = answerBody.VerticalOffset;
             entry.ReplaceReply(answer);
             answerBody.ScrollToVerticalOffset(offset);
-            entry.VersionActions.Update(entry.Versions, messageEditor == null && !pickingScreen && request == null);
+            entry.VersionActions.Update(entry.Versions, ReplyActionsAvailable);
         }
 
         private sealed class VersionControls

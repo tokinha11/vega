@@ -110,9 +110,11 @@ namespace Vega
         internal Overlay(HistoryStore historyStore, Func<MemoryStore> memoryStore = null,
             Func<Window, bool, Task<string>> pickScreen = null, Func<Rect[]> workAreas = null, string positionPath = null,
             Func<Point?> cursorScreenPosition = null, Func<long> idleMilliseconds = null, string panelSizePath = null,
-            Action<string> copyText = null)
+            Action<string> copyText = null, Func<CancellationToken, DictationSession> createDictation = null)
         {
             this.copyText = copyText ?? Clipboard.SetText;
+            this.createDictation = createDictation ?? (token => new DictationSession(new WhisperTranscriber(), token));
+            dictationTimer.Tick += delegate { PollDictation(); };
             if (idleMilliseconds == null)
             {
                 var clock = Stopwatch.StartNew();
@@ -180,6 +182,8 @@ namespace Vega
                 idleOrHoverSince = null;
                 if (!IsVisible)
                 {
+                    CancelDictation();
+                    ClearDictationStatus();
                     EndPanelResize();
                     autoFolded = false;
                 }
@@ -263,6 +267,7 @@ namespace Vega
         {
             if (!SameRetrySettings(previous ?? lastChatSettings, saved))
             {
+                CancelDictation();
                 retrySettingsRevision++;
                 ForgetRetry();
             }
@@ -399,11 +404,22 @@ namespace Vega
         private void OnPreviewKeyDown(object sender, KeyEventArgs e)
         {
             NoteInteraction();
+            if (e.Key == Key.F8 && panel.IsVisible && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) ToggleDictation();
+                return;
+            }
             if (e.Key == Key.Escape)
             {
                 e.Handled = true;
                 if (e.IsRepeat) return;
-                if (request != null)
+                if (DictationActive)
+                {
+                    CancelDictation();
+                    ShowDictationStatus("Dictado cancelado.");
+                }
+                else if (request != null)
                 {
                     Stop();
                     SetState("ready", "Respuesta detenida");
@@ -596,7 +612,7 @@ namespace Vega
         {
             // Losing the pointer sample, entering Vega, or leaving the sphere breaks continuity.
             if (pin.IsChecked == true || !IsVisible || (!autoFolded && !panel.IsVisible) || IsMouseCaptureWithin ||
-                pickingScreen || request != null || speech != null)
+                pickingScreen || request != null || speech != null || DictationActive)
             {
                 idleOrHoverSince = null;
                 return;
@@ -621,7 +637,12 @@ namespace Vega
         {
             idleOrHoverSince = null;
             autoFolded = autoFold;
-            if (!open) EndPanelResize();
+            if (!open)
+            {
+                CancelDictation();
+                ClearDictationStatus();
+                EndPanelResize();
+            }
             panelFrame.Visibility = panel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             if (!open) pin.IsChecked = false;
             UpdateChatIdleTimer();
@@ -720,7 +741,7 @@ namespace Vega
 
         private async void SelectContext(bool selectText)
         {
-            if (messageEditor != null || pickingScreen || request != null || speech != null) return;
+            if (!CanChangeComposerContext || DictationActive) return;
             idleOrHoverSince = null;
             pickingScreen = keepScreenSelection = true;
             ClearContextError();
@@ -775,18 +796,24 @@ namespace Vega
             contextError.Visibility = Visibility.Collapsed;
         }
 
+        private bool CanChangeComposerContext
+        {
+            get { return messageEditor == null && !pickingScreen && request == null && speech == null; }
+        }
+
         private void UpdateContextControls()
         {
-            bool available = messageEditor == null && !pickingScreen;
+            bool available = messageEditor == null && !pickingScreen && !DictationActive;
             if (retryEntry != null) retryEntry.Retry.IsEnabled = available && request == null;
             send.IsEnabled = available && (request != null || speech != null || !string.IsNullOrWhiteSpace(prompt.Text));
-            dictate.IsEnabled = cropScreen.IsEnabled = selectScreenText.IsEnabled = removeScreenContext.IsEnabled =
-                available && request == null && speech == null;
+            cropScreen.IsEnabled = selectScreenText.IsEnabled = removeScreenContext.IsEnabled =
+                CanChangeComposerContext && !DictationActive;
+            UpdateDictationButton();
         }
 
         private void Submit()
         {
-            if (messageEditor != null || pickingScreen) return;
+            if (messageEditor != null || pickingScreen || DictationActive) return;
             string text = prompt.Text;
             if (string.IsNullOrWhiteSpace(text)) { Keyboard.Focus(prompt); return; }
             var settings = ReadSettings();
@@ -834,6 +861,7 @@ namespace Vega
         private void CompleteMemory(bool accepted)
         {
             if (!IsVisible || memoryConfirmation.Visibility != Visibility.Visible) return;
+            CancelDictation();
             bool suggested = suggestingMemory;
             string text = suggestedMemory.Text;
             ClearMemoryConfirmation();
@@ -897,7 +925,7 @@ namespace Vega
             activeEntry.Read.Click += delegate(object sender, RoutedEventArgs e)
             {
                 var entry = (LuzEntry)((Button)sender).Tag;
-                if (request != null) return;
+                if (request != null || DictationActive) return;
                 if (readingEntry == entry) FinishSpeech();
                 else Speak(entry);
             };
