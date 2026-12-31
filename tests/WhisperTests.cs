@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
@@ -11,7 +12,8 @@ internal static class WhisperChild
     private static int Main(string[] args)
     {
         if (string.Join(" ", args) != "-m ggml-base.bin -f - -l auto -ng -np -nt -of vega") return 20;
-        if (!File.Exists("ggml-base.bin") || Environment.GetEnvironmentVariable("GGML_BACKEND_PATH") != null) return 21;
+        if (!File.Exists("ggml-base.bin") || Environment.GetEnvironmentVariable("GGML_BACKEND_PATH") != null ||
+            !string.Equals(Environment.GetEnvironmentVariable("PATH"), Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase)) return 21;
         string mode = File.ReadAllText("ggml-base.bin");
         if (mode == "hang")
         {
@@ -62,8 +64,28 @@ namespace Vega
         private const string InvalidAudio = "Se requiere audio PCM de 16 bits, mono, a 16 kHz, de hasta 120 segundos.";
         private static int failures;
 
+        [DllImport("kernel32.dll")] private static extern bool FreeConsole();
+        [DllImport("kernel32.dll")] private static extern bool AllocConsole();
+        [DllImport("kernel32.dll")] private static extern bool SetConsoleCP(uint codePage);
+
         private static int Main(string[] args)
         {
+            if (args.Length == 2)
+            {
+                // Change only a private console, not the caller's console or machine settings.
+                if (!FreeConsole() || !AllocConsole() || !SetConsoleCP(65001) ||
+                    Console.InputEncoding.CodePage != 65001 || Console.InputEncoding.GetPreamble().Length != 3) return 30;
+                string utf8 = Directory.CreateDirectory(Path.Combine(args[0], "utf8")).FullName;
+                File.Copy(Path.Combine(args[0], "whisper-cli.exe"), Path.Combine(utf8, "whisper-cli.exe"));
+                File.WriteAllText(Path.Combine(utf8, "ggml-base.bin"), "success");
+                var transcriber = new WhisperTranscriber(utf8, TimeSpan.FromSeconds(5));
+                try
+                {
+                    return transcriber.TranscribeAsync(Audio, CancellationToken.None).GetAwaiter().GetResult() ==
+                        "¡Hola, qué tal! Hello." ? 0 : 31;
+                }
+                catch (InvalidOperationException error) { return error.Message == Failed ? 32 : 33; }
+            }
             string root = Path.Combine(args[0], "runtime con espacios y acento á");
             Directory.CreateDirectory(root);
             string exe = Path.Combine(root, "whisper-cli.exe"), model = Path.Combine(root, "ggml-base.bin");

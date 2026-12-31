@@ -1,8 +1,11 @@
 using System;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -52,31 +55,19 @@ namespace Vega
             if (!File.Exists(exe) || !File.Exists(Path.Combine(runtime, Model)))
                 throw new InvalidOperationException(Setup);
 
-            var start = new ProcessStartInfo(exe) {
-                // In v1.9.2, stdin also defaults the output basename to "-", disabling the
-                // stdout segment callback. A basename restores it; without output-format flags
-                // the CLI never creates a file. Resolve the model relative to the runtime folder.
-                Arguments = "-m " + Model + " -f - -l auto -ng -np -nt -of vega",
-                WorkingDirectory = runtime,
-                UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
-            };
-            start.EnvironmentVariables.Remove("GGML_BACKEND_PATH");
-            start.EnvironmentVariables["PATH"] = Environment.SystemDirectory;
-
             token.ThrowIfCancellationRequested();
-            using (var child = new Process { StartInfo = start })
+            var clock = Stopwatch.StartNew();
+            using (var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable))
+            using (var output = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
+            using (var error = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
+            using (var child = Start(exe, runtime, input, output, error))
             {
-                var clock = Stopwatch.StartNew();
-                try { if (!child.Start()) throw new InvalidOperationException(Setup); }
-                catch (Win32Exception) { throw new InvalidOperationException(Setup); }
-
                 Task pipes = null;
                 try
                 {
-                    var input = child.StandardInput.BaseStream;
-                    var output = child.StandardOutput.BaseStream;
-                    var error = child.StandardError.BaseStream;
+                    input.DisposeLocalCopyOfClientHandle();
+                    output.DisposeLocalCopyOfClientHandle();
+                    error.DisposeLocalCopyOfClientHandle();
                     // Framework process pipes can block in native I/O. Drain both outputs while
                     // writing, and supervise independently so a blocked write cannot delay Esc.
                     var write = Task.Factory.StartNew(() => WriteWav(input, pcm16), CancellationToken.None,
@@ -89,13 +80,15 @@ namespace Vega
                         token.ThrowIfCancellationRequested();
                         if (stdout.IsFaulted) await stdout.ConfigureAwait(false);
                         if (stderr.IsFaulted) await stderr.ConfigureAwait(false);
-                        if (pipes.IsCompleted && child.HasExited) break;
+                        if (pipes.IsCompleted && Exited(child, 0)) break;
                         if (clock.Elapsed >= timeout)
                             throw new TimeoutException("Whisper tardó demasiado en transcribir el audio.");
                         await Task.Delay(25, token).ConfigureAwait(false);
                     }
                     token.ThrowIfCancellationRequested();
-                    if (child.ExitCode != 0 || (await stderr.ConfigureAwait(false)).Contains("error: failed to read audio file"))
+                    uint exitCode;
+                    if (!GetExitCodeProcess(child, out exitCode) || exitCode != 0 ||
+                        (await stderr.ConfigureAwait(false)).Contains("error: failed to read audio file"))
                         throw new InvalidOperationException(Failed);
                     await write.ConfigureAwait(false);
                     return (await stdout.ConfigureAwait(false)).Trim();
@@ -114,19 +107,96 @@ namespace Vega
             }
         }
 
-        private static void Stop(Process child)
+        private static SafeWaitHandle Start(string exe, string directory, AnonymousPipeServerStream input,
+            AnonymousPipeServerStream output, AnonymousPipeServerStream error)
         {
+            // Framework Process.Start wraps stdin in an autoflushed StreamWriter. Pass only
+            // these three pipe ends to the child, with no writer that can emit a BOM.
+            var env = new ProcessStartInfo().EnvironmentVariables;
+            env.Remove("GGML_BACKEND_PATH");
+            env["PATH"] = Environment.SystemDirectory;
+            string block = string.Join("\0", env.Keys.Cast<string>().OrderBy(key => key, StringComparer.OrdinalIgnoreCase)
+                .Select(key => key + "=" + env[key])) + "\0"; // The marshaler adds the final NUL.
+            // In v1.9.2 stdin defaults the basename to "-", which disables the stdout
+            // transcript callback. Set a basename but request no output files.
+            var command = new StringBuilder("\"" + exe + "\" -m " + Model + " -f - -l auto -ng -np -nt -of vega");
+            var handles = new[] { input.ClientSafePipeHandle.DangerousGetHandle(),
+                output.ClientSafePipeHandle.DangerousGetHandle(), error.ClientSafePipeHandle.DangerousGetHandle() };
+            var size = IntPtr.Zero;
+            InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+            if (size == IntPtr.Zero) throw new InvalidOperationException(Setup);
+            var list = Marshal.AllocHGlobal(size);
+            var pinned = default(GCHandle);
+            bool initialized = false;
             try
             {
-                if (child.HasExited) return;
-                try { child.Kill(); }
-                catch (InvalidOperationException) { if (!child.HasExited) throw; }
-                catch (Win32Exception) { if (!child.HasExited) throw; }
-                if (child.WaitForExit(2000)) return;
+                initialized = InitializeProcThreadAttributeList(list, 1, 0, ref size);
+                pinned = GCHandle.Alloc(handles, GCHandleType.Pinned);
+                if (!initialized || !UpdateProcThreadAttribute(list, 0, new IntPtr(0x20002), // HANDLE_LIST
+                    pinned.AddrOfPinnedObject(), new IntPtr(handles.Length * IntPtr.Size), IntPtr.Zero, IntPtr.Zero))
+                    throw new InvalidOperationException(Setup);
+                var startup = new StartupInfoEx {
+                    Size = Marshal.SizeOf(typeof(StartupInfoEx)), Flags = 0x100, // STARTF_USESTDHANDLES
+                    Input = handles[0], Output = handles[1], Error = handles[2], Attributes = list
+                };
+                ProcessInfo process;
+                // CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT
+                if (!CreateProcessW(exe, command, IntPtr.Zero, IntPtr.Zero, true, 0x08080400,
+                    block, directory, ref startup, out process)) throw new InvalidOperationException(Setup);
+                using (var thread = new SafeWaitHandle(process.Thread, true))
+                    return new SafeWaitHandle(process.Process, true);
             }
-            catch (Win32Exception) { }
-            throw new InvalidOperationException("No se pudo detener Whisper.");
+            finally
+            {
+                if (initialized) DeleteProcThreadAttributeList(list);
+                if (pinned.IsAllocated) pinned.Free();
+                Marshal.FreeHGlobal(list);
+            }
         }
+
+        private static bool Exited(SafeWaitHandle child, uint waitMs)
+        {
+            uint result = WaitForSingleObject(child, waitMs);
+            if (result == 0) return true;
+            if (result == 258) return false; // WAIT_TIMEOUT
+            throw new InvalidOperationException(Failed);
+        }
+
+        private static void Stop(SafeWaitHandle child)
+        {
+            if (Exited(child, 0)) return;
+            if (!TerminateProcess(child, 1) && Exited(child, 0)) return;
+            if (!Exited(child, 2000)) throw new InvalidOperationException("No se pudo detener Whisper.");
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct StartupInfoEx
+        {
+            internal int Size;
+            internal IntPtr Reserved, Desktop, Title;
+            internal int X, Y, Width, Height, Columns, Rows, Fill, Flags;
+            internal short ShowWindow, ReservedSize;
+            internal IntPtr ReservedBytes, Input, Output, Error, Attributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessInfo
+        {
+            internal IntPtr Process, Thread;
+            internal int ProcessId, ThreadId;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern bool CreateProcessW(string exe, StringBuilder command, IntPtr processAttributes,
+            IntPtr threadAttributes, bool inherit, uint flags, string environment, string directory,
+            ref StartupInfoEx startup, out ProcessInfo process);
+        [DllImport("kernel32.dll")] private static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+        [DllImport("kernel32.dll")] private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags,
+            IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returnedSize);
+        [DllImport("kernel32.dll")] private static extern void DeleteProcThreadAttributeList(IntPtr list);
+        [DllImport("kernel32.dll")] private static extern uint WaitForSingleObject(SafeWaitHandle process, uint milliseconds);
+        [DllImport("kernel32.dll")] private static extern bool GetExitCodeProcess(SafeWaitHandle process, out uint exitCode);
+        [DllImport("kernel32.dll")] private static extern bool TerminateProcess(SafeWaitHandle process, uint exitCode);
 
         private static Task<string> ReadPipe(Stream stream)
         {

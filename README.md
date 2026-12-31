@@ -11,7 +11,7 @@ Requires 64-bit Windows with .NET Framework 4.8, WPF and System.Speech. No packa
 
 ## Set up offline dictation
 
-On x64 Windows, run `setup-dictation.cmd` from the repository root. Setup needs internet access and Windows' `curl.exe`. The Whisper executable needs the Microsoft Visual C++ 2015–2022 x64 Redistributable; setup does not install it or change system settings.
+On x64 Windows, run `setup-dictation.cmd` from a local checkout. Setup needs internet access, Windows PowerShell, and Windows' `curl.exe`. The launcher uses `RemoteSigned` for its PowerShell process only: an unsigned local script can run, but a script marked as downloaded may require a trusted signature or explicit unblocking after verification. Group Policy takes precedence; ask your administrator if it blocks setup. The Whisper executable needs the Microsoft Visual C++ 2015–2022 x64 Redistributable; setup does not install it or change system settings.
 
 Setup verifies the [whisper.cpp v1.9.2 Windows CPU release](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2) ZIP against its GitHub asset SHA-256 and the [multilingual base model](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin) against its pinned LFS SHA-256. It places only the CLI, its native libraries and the model in `bin\Whisper` (about 150 MB). Setup refuses to overwrite a different file; move a conflicting copy out of `bin\Whisper` before rerunning. Vega never downloads or updates these files at runtime.
 
