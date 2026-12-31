@@ -7,10 +7,11 @@ S2. Use offline multilingual Whisper (Spanish and English) via whisper.cpp. Togg
 S3. Keep voice state and capture separate from the UI. Future conversation mode only (out of scope): «Genial, justo lo que estaba pensando, para el modo conversación que meteremos en un futuro me gustaría que tengamos en cuenta que el orbe debe ser el protagonista, no la ventana de chat; y que lo ideal sería que el orbe reaccionara con diferentes animaciones: escuchando, hablando, etc...»
 
 ## Tasks
-- T1 · S2 · Local Whisper transcription and setup · `gentle-ai-worker` · pending commit
-- T2 · S2, S3 · Microphone capture and cancellable session · `gentle-ai-worker` · pending commit
+- T1 · S2 · Local Whisper transcription and setup · `gentle-ai-worker` · `8e5a00a + 8811f2e` · verified
+- T2 · S2, S3 · Microphone capture and cancellable session · `gentle-ai-worker` · active · pending commit
 - T3 · S1, S2, S3 · Luz integration · `gentle-ai-worker` · pending commit
 
 ## Log
 L1. Perfecto, pues vamos con el dictado por voz, y ten en cuenta que el icono de microfono para el dictado por voz me gustaría que estuviese del lado derecho, junto al icono de enviar una petición escrita.
 L2. Branch `feat/voice-dictation`; base `4e24c8f086c8d054415ab3b26b8f07e867f2a162`; forecast ~1200 authored lines; ask-on-risk; one slice per task.
+L3. T1 slice: 570 lines; RED 0/12 → GREEN 12/12 (2.8 s). Setup passed; synthetic ES/EN and cancellation verified; UTF-8 and Restricted regressions RED then GREEN. High/high_risk review `review-705b8ea4e125fff7` approved after correction. T2 active.
